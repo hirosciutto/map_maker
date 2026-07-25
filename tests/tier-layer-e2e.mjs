@@ -109,7 +109,7 @@ try {
   const codes = await page.locator("#paletteList .palette-row").evaluateAll(
     (rows) => rows.map((row) => row.dataset.code),
   );
-  assert.deepEqual(codes, ["C09", "C04"], `パレットが3値でない: ${codes}`);
+  assert.deepEqual(codes, ["C12", "C09", "C04"], `パレットが4値でない: ${codes}`);
 
   // 1. 塗りは整列ブロック単位(C09 = 3×3、原点整列)。海の上でも塗れる = 沿岸都市を塗れる
   await page.locator('.palette-row[data-code="C09"]').click();
@@ -119,6 +119,19 @@ try {
   }
   assert.equal(await tierAt(page, 2, 2), "___", "ブロック外へはみ出している");
   assert.equal(await tierAt(page, 6, 6), "___", "ブロック外へはみ出している");
+
+  // 1b. C12 は 4×4角削り(12セル)。四隅は塗らない = 生成時に 1px 区画になる
+  await page.locator('.palette-row[data-code="C12"]').click();
+  assert.equal(await page.locator("#brushSizeLabel").textContent(), "12 (4×4角削り) 固定 / C12");
+  await paintAt(page, 21, 21); // (20,20)-(23,23) のブロックへ吸着
+  for (const [x, y] of [[21, 20], [22, 20], [20, 21], [23, 21], [20, 22], [23, 22], [21, 23], [22, 23]]) {
+    assert.equal(await tierAt(page, x, y), "C12", `C12 の縁が欠けている: ${x},${y}`);
+  }
+  for (const [x, y] of [[20, 20], [23, 20], [20, 23], [23, 23]]) {
+    assert.equal(await tierAt(page, x, y), "___", `四隅が塗られている: ${x},${y}`);
+  }
+  assert.equal(await tierAt(page, 24, 21), "___", "ブロック外へはみ出している");
+  await page.locator('.palette-row[data-code="C09"]').click();
 
   // 2. ペンサイズは選べない(ティアが塗り単位を決める)
   assert.equal(
