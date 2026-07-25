@@ -109,13 +109,13 @@ try {
   const codes = await page.locator("#paletteList .palette-row").evaluateAll(
     (rows) => rows.map((row) => row.dataset.code),
   );
-  assert.deepEqual(codes, ["CR9", "RG4"], `パレットが3値でない: ${codes}`);
+  assert.deepEqual(codes, ["C09", "C04"], `パレットが3値でない: ${codes}`);
 
-  // 1. 塗りは整列ブロック単位(CR9 = 3×3、原点整列)。海の上でも塗れる = 沿岸都市を塗れる
-  await page.locator('.palette-row[data-code="CR9"]').click();
+  // 1. 塗りは整列ブロック単位(C09 = 3×3、原点整列)。海の上でも塗れる = 沿岸都市を塗れる
+  await page.locator('.palette-row[data-code="C09"]').click();
   await paintAt(page, 4, 4); // (3,3)-(5,5) のブロックに吸着する
   for (const [x, y] of [[3, 3], [5, 3], [3, 5], [5, 5], [4, 4]]) {
-    assert.equal(await tierAt(page, x, y), "CR9", `ブロックが欠けている: ${x},${y}`);
+    assert.equal(await tierAt(page, x, y), "C09", `ブロックが欠けている: ${x},${y}`);
   }
   assert.equal(await tierAt(page, 2, 2), "___", "ブロック外へはみ出している");
   assert.equal(await tierAt(page, 6, 6), "___", "ブロック外へはみ出している");
@@ -126,19 +126,19 @@ try {
     true,
     "レイヤー3でペンサイズが選べてしまう",
   );
-  assert.equal(await page.locator("#brushSizeLabel").textContent(), "9 (3×3) 固定 / CR9");
+  assert.equal(await page.locator("#brushSizeLabel").textContent(), "9 (3×3) 固定 / C09");
 
   // 3. 重ね塗り不可: 既存ブロックに重なる塗りは一切通らない
-  await page.locator('.palette-row[data-code="RG4"]').click();
-  assert.equal(await page.locator("#brushSizeLabel").textContent(), "4 (2×2) 固定 / RG4");
-  await paintAt(page, 4, 4); // CR9 ブロックの内側 → 拒否
-  assert.equal(await tierAt(page, 4, 4), "CR9", "重ね塗りできてしまった");
-  await paintAt(page, 5, 2); // (4,2)-(5,3) は (5,3) が CR9 と重なる → ブロックごと拒否
+  await page.locator('.palette-row[data-code="C04"]').click();
+  assert.equal(await page.locator("#brushSizeLabel").textContent(), "4 (2×2) 固定 / C04");
+  await paintAt(page, 4, 4); // C09 ブロックの内側 → 拒否
+  assert.equal(await tierAt(page, 4, 4), "C09", "重ね塗りできてしまった");
+  await paintAt(page, 5, 2); // (4,2)-(5,3) は (5,3) が C09 と重なる → ブロックごと拒否
   assert.equal(await tierAt(page, 4, 2), "___", "一部が重なるブロックが置けてしまった");
 
   // 4. 空いている場所には置ける。Undo で戻る
   await paintAt(page, 9, 9); // (8,8)-(9,9)
-  assert.equal(await tierAt(page, 8, 8), "RG4");
+  assert.equal(await tierAt(page, 8, 8), "C04");
   await page.keyboard.press("Control+z");
   assert.equal(await tierAt(page, 8, 8), "___", "Undo で戻らない");
 
@@ -159,7 +159,7 @@ try {
     assert.equal(await tierAt(page, x, y), "___", `都市が消えていない: ${x},${y}`);
   }
   await setTool("paint");
-  await page.locator('.palette-row[data-code="CR9"]').click();
+  await page.locator('.palette-row[data-code="C09"]').click();
   await paintAt(page, 4, 4); // 以降の永続化テスト用に置き直す
 
   // 6. レイヤー1(バイオーム)の塗りはレイヤー3を消さない
@@ -168,7 +168,7 @@ try {
   await paintAt(page, 4, 4);
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(4, 4)), "PLN");
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 4, 4), "CR9", "レイヤー1の塗りでティアが消えた");
+  assert.equal(await tierAt(page, 4, 4), "C09", "レイヤー1の塗りでティアが消えた");
 
   // 7. タブを増やして戻ってもティアが保たれる(DOCUMENT_STATE_KEYS)
   await page.getByRole("button", { name: "新しいマップ" }).click();
@@ -178,24 +178,24 @@ try {
   await page.locator(".document-tab").first().click();
   await page.waitForTimeout(200);
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 4, 4), "CR9", "タブを戻したらティアが消えた");
+  assert.equal(await tierAt(page, 4, 4), "C09", "タブを戻したらティアが消えた");
 
   // 8. リロードしても復元される(autosave 経路)
   await page.waitForTimeout(700); // autosave のデバウンス待ち
   await page.reload();
   await page.waitForFunction(() => window.__mapMakerTest?.ready);
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getLayer()), "tier");
-  assert.equal(await tierAt(page, 4, 4), "CR9", "リロードでティアが失われた");
+  assert.equal(await tierAt(page, 4, 4), "C09", "リロードでティアが失われた");
 
   // 9. .blmap の往復: tier を書き出し、読み戻せる
   const blmap = JSON.parse(await page.evaluate(() => window.__mapMakerTest.mapSetJson()));
   assert.equal(blmap.tier?.scheme, "parcel-tier-v1");
   assert.equal(blmap.tier.rows.length, blmap.height);
-  assert.equal(blmap.tier.rows[4].slice(4 * 3, 4 * 3 + 3), "CR9");
+  assert.equal(blmap.tier.rows[4].slice(4 * 3, 4 * 3 + 3), "C09");
 
   await page.evaluate((text) => window.__mapMakerTest.loadMapSetJson(text), JSON.stringify(blmap));
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 4, 4), "CR9", ".blmap 往復でティアが失われた");
+  assert.equal(await tierAt(page, 4, 4), "C09", ".blmap 往復でティアが失われた");
 
   // 10. tier を持たない旧 .blmap も従来どおり開ける(後方互換)
   const legacy = { ...blmap };

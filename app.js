@@ -272,8 +272,8 @@ const TIER_UNPAINTED = "___";
 const TIER_SCHEME = "parcel-tier-v1";
 const PARCEL_TIERS = [
   // side = 区画の一辺(px)。塗りは常にこの正方形ブロック単位で、世界原点に整列する。
-  { code: "CR9", jp: "大都市中心部(9px帯)", color: "#d81b60", group: "区画ティア", side: 3 },
-  { code: "RG4", jp: "大都市外縁(4px帯)", color: "#fb8c00", group: "区画ティア", side: 2 },
+  { code: "C09", jp: "大都市中心部(9px帯)", color: "#d81b60", group: "区画ティア", side: 3 },
+  { code: "C04", jp: "大都市外縁(4px帯)", color: "#fb8c00", group: "区画ティア", side: 2 },
 ];
 const tierByCode = new Map(PARCEL_TIERS.map((tier) => [tier.code, tier]));
 
@@ -391,7 +391,7 @@ const state = {
   zoneTransparent: false,
   zoneBiomeFilter: "", // "" = 制限なし。biomeコードを入れるとそのバイオームのセルにのみ塗れる
   tierGrid: [],
-  selectedTierCode: "CR9",
+  selectedTierCode: "C09",
   tierMask: new Set(), // レイヤー3(区画ティア)で塗り替え不可にする tier コード
 
   coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
@@ -1232,7 +1232,7 @@ function applyLegacyAutosaveData(data) {
     }
   }
   state.selectedZoneCode = zoneByCode.has(data.selectedZoneCode) ? data.selectedZoneCode : "NEW";
-  state.selectedTierCode = tierByCode.has(data.selectedTierCode) ? data.selectedTierCode : "CR9";
+  state.selectedTierCode = tierByCode.has(data.selectedTierCode) ? data.selectedTierCode : "C09";
   state.activeLayer = LAYER_VALUES.has(data.activeLayer) ? data.activeLayer : "biome";
   const selectedCode = migrateLegacyCode(data.selectedCode);
   state.selectedCode = biomeByCode.has(selectedCode) ? selectedCode : "PLN";
@@ -1316,7 +1316,7 @@ function applyAutosaveData(data) {
   state.zoneMask = new Set(
     Array.isArray(common.zoneMask) ? common.zoneMask.filter((code) => zoneByCode.has(code)) : [],
   );
-  state.selectedTierCode = tierByCode.has(common.selectedTierCode) ? common.selectedTierCode : "CR9";
+  state.selectedTierCode = tierByCode.has(common.selectedTierCode) ? common.selectedTierCode : "C09";
   state.tierMask = new Set(
     Array.isArray(common.tierMask) ? common.tierMask.filter((code) => tierByCode.has(code)) : [],
   );
@@ -3577,7 +3577,7 @@ const LAYER_HEADINGS = {
 const LAYER_HINTS = {
   biome: "チェックONでハイライト。マスクONの色は塗り替え不可。",
   zone: "レイヤー1を淡色下敷きに、陸だけを地理圏で塗る。海は自動割当。マスクONの地理圏は塗り替え不可。",
-  tier: "主要都市の周辺だけを大区画帯で塗る。塗りは 3×3(CR9)/ 2×2(RG4)の整列ブロック単位で、重ね塗り不可。消すのはマジック消しゴム。未塗り=通常の1px販売。",
+  tier: "主要都市の周辺だけを大区画帯で塗る。塗りは 3×3(C09)/ 2×2(C04)の整列ブロック単位で、重ね塗り不可。消すのはマジック消しゴム。未塗り=通常の1px販売。",
 };
 
 function updateLayerUi() {
