@@ -25,9 +25,9 @@ import {
   resizeGrid,
   resizeGridCanvas,
   rotateEntries,
-  scaleEntries,
   selectionBounds,
   selectionMapsEqual,
+  transformEntriesAffine,
 } from "./lasso-logic.js?v=4";
 import {
   chunkString,
@@ -47,13 +47,20 @@ import {
   isFamilySelector,
   makeFamilySelector,
 } from "./replace-logic.js?v=4";
+import { terrainProfileForBiome } from "./biome-schema.js?v=1";
+import { eraseConnectedZone, eraseZoneCells } from "./zone-erase-logic.js?v=1";
 
 // バイオーム定義の追加フィールド（配置の基準）:
-//   category    : 地形カテゴリ（hub/grassland/forest/jungle/mountain/alpine/arid/frozen/wetland/coastal）
+//   category    : 地形カテゴリ（hub/grassland/forest/jungle/mountain/alpine/arid/frozen/wetland/inland_water/coastal）
 //   elevation   : 標高の基準点（メートル実値の目安。海面=0）
 //   temp        : 気温（cold=寒 / temperate=温 / hot=暑）
 //   humidity    : 湿度（dry=乾 / mid=普通 / wet=湿）
 //   relief      : 起伏（flat/rolling/rugged/peak。3D生成時の起伏振幅の目安）
+//   surfaceElevation / bedElevation / iceThickness:
+//                 地表面・地下岩盤・氷厚の代表標高（m）。非氷系は surface=bed=elevation, thickness=0。
+//   surfaceRelief / bedRelief:
+//                 表面と地下岩盤を個別生成するための起伏。
+//   iceGrounding : none/grounded/floating。浮遊棚氷では岩盤と氷厚を加算して表面を求めない。
 //   colorFamily : 配色ファミリー（COLOR_FAMILIES のキー。色相・彩度を共有するグループ）
 //   note        : 特徴の自由記述メモ
 // パレットは基本 category → elevation 昇順で並べる。
@@ -64,6 +71,8 @@ import {
 // 単一メンバーのファミリーは lmin === lmax（固定の明度）。
 const COLOR_FAMILIES = {
   ocean_deep:        { jp: "深海・海洋",           h: 210, s: 55,  lmin: 14, lmax: 44 },
+  freshwater:        { jp: "淡水湖",               h: 195, s: 58,  lmin: 45, lmax: 45 },
+  saline_water:      { jp: "塩湖",                 h: 200, s: 24,  lmin: 47, lmax: 47 },
   beach:             { jp: "砂浜",                 h: 37,  s: 100, lmin: 85, lmax: 85 },
   wetland_mangrove:  { jp: "マングローブ・湿地",   h: 170, s: 35,  lmin: 32, lmax: 72 },
   grassland_low:     { jp: "草原(低地)",           h: 90,  s: 55,  lmin: 32, lmax: 72 },
@@ -75,6 +84,7 @@ const COLOR_FAMILIES = {
   arid_cold:         { jp: "寒冷乾燥地",           h: 30,  s: 30,  lmin: 32, lmax: 72 },
   rock_volcanic:     { jp: "岩石台地・火山",       h: 15,  s: 60,  lmin: 38, lmax: 62 },
   alpine_grass:      { jp: "高山草原・寒冷高地",   h: 75,  s: 25,  lmin: 32, lmax: 72 },
+  polar_vegetated:   { jp: "極地植生・積雪地",     h: 150, s: 28,  lmin: 58, lmax: 82 },
   ice_flat:          { jp: "氷床・平坦氷雪",       h: 185, s: 35,  lmin: 68, lmax: 92 },
   glacier:           { jp: "氷河",                 h: 208, s: 24,  lmin: 72, lmax: 84 },
   // 山岳・雪峰: 岩の山岳(暗いL帯)と万年雪の峰(明るいL帯)を同じ寒色相(h210)で束ねた複合ファミリー。
@@ -85,76 +95,82 @@ const COLOR_FAMILIES = {
 
 const BIOMES = [
   // 拠点
-  { code: "TWN", name: "town", jp: "セントラルシティ", color: "#808080", category: "hub", elevation: 50, temp: "temperate", humidity: "mid", relief: "flat", colorFamily: "hub", note: "プレイヤー拠点となる都市" },
+  { code: "TWN", name: "town", jp: "セントラルシティ", color: "#837e7d", category: "hub", elevation: 50, temp: "temperate", humidity: "mid", relief: "flat", colorFamily: "hub", note: "プレイヤー拠点となる都市" },
   // 草原・平地
-  { code: "PLN", name: "plains", jp: "平原", color: "#527e25", category: "grassland", elevation: 100, temp: "temperate", humidity: "mid", relief: "flat", colorFamily: "grassland_low", note: "基本となる開けた平地" },
-  { code: "MDW", name: "meadow", jp: "花畑メドウ", color: "#73b234", category: "grassland", elevation: 150, temp: "temperate", humidity: "mid", relief: "flat", colorFamily: "grassland_low", note: "花が咲く明るい草原" },
-  { code: "SAV", name: "savanna", jp: "サバンナ", color: "#b8df90", category: "grassland", elevation: 250, temp: "hot", humidity: "dry", relief: "flat", colorFamily: "grassland_low", note: "乾いた熱帯の草原" },
-  { code: "SHR", name: "shrubland", jp: "地中海性低木", color: "#6c6a37", category: "grassland", elevation: 300, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "乾いた低木がまばらに茂る土地" },
-  { code: "STP", name: "steppe", jp: "温帯ステップ", color: "#76743d", category: "grassland", elevation: 400, temp: "temperate", humidity: "dry", relief: "flat", colorFamily: "steppe_highland", note: "乾いた広大な温帯草原" },
-  { code: "PLT", name: "plateau", jp: "高原", color: "#97954e", category: "grassland", elevation: 800, temp: "temperate", humidity: "mid", relief: "rolling", colorFamily: "steppe_highland", note: "標高の高い平坦な草地" },
-  { code: "SVH", name: "highland_savanna", jp: "高地サバンナ", color: "#a8a657", category: "grassland", elevation: 1000, temp: "hot", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "標高のある乾いた草原" },
-  { code: "HST", name: "highland_steppe", jp: "高原ステップ", color: "#b4b26e", category: "grassland", elevation: 1300, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "標高の高い乾いた草地" },
-  { code: "SST", name: "subalpine_steppe", jp: "亜高山ステップ", color: "#cecda1", category: "grassland", elevation: 1900, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "森林限界に近い乾いた草地" },
+  { code: "PLN", name: "plains", jp: "平原", color: "#4f7d2a", category: "grassland", elevation: 100, temp: "temperate", humidity: "mid", relief: "flat", colorFamily: "grassland_low", note: "基本となる開けた平地" },
+  { code: "MDW", name: "meadow", jp: "花畑メドウ", color: "#6db92c", category: "grassland", elevation: 150, temp: "temperate", humidity: "mid", relief: "flat", colorFamily: "grassland_low", note: "花が咲く明るい草原" },
+  { code: "SAV", name: "savanna", jp: "サバンナ", color: "#b6dc82", category: "grassland", elevation: 250, temp: "hot", humidity: "dry", relief: "flat", colorFamily: "grassland_low", note: "乾いた熱帯の草原" },
+  { code: "SHR", name: "shrubland", jp: "硬葉低木地", color: "#616034", category: "grassland", elevation: 300, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "乾いた硬葉低木がまばらに茂る土地" },
+  { code: "STP", name: "steppe", jp: "温帯ステップ", color: "#818147", category: "grassland", elevation: 400, temp: "temperate", humidity: "dry", relief: "flat", colorFamily: "steppe_highland", note: "乾いた広大な温帯草原" },
+  { code: "PLT", name: "plateau", jp: "高原", color: "#86873d", category: "grassland", elevation: 800, temp: "temperate", humidity: "mid", relief: "rolling", colorFamily: "steppe_highland", note: "標高の高い平坦な草地" },
+  { code: "SVH", name: "highland_savanna", jp: "高地サバンナ", color: "#a1a45b", category: "grassland", elevation: 1000, temp: "hot", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "標高のある乾いた草原" },
+  { code: "HST", name: "highland_steppe", jp: "高原ステップ", color: "#b0a766", category: "grassland", elevation: 1300, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "標高の高い乾いた草地" },
+  { code: "SST", name: "subalpine_steppe", jp: "亜高山ステップ", color: "#d1cfb4", category: "grassland", elevation: 1900, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "steppe_highland", note: "森林限界に近い乾いた草地" },
   // 森林
-  { code: "FOR", name: "forest", jp: "森林", color: "#2b5922", category: "forest", elevation: 200, temp: "temperate", humidity: "mid", relief: "rolling", colorFamily: "temperate_forest", note: "温帯の広葉樹林" },
-  { code: "WDH", name: "wooded_hills", jp: "山林", color: "#428934", category: "forest", elevation: 500, temp: "temperate", humidity: "mid", relief: "rugged", colorFamily: "temperate_forest", note: "丘陵地の森" },
-  { code: "TGA", name: "taiga", jp: "タイガ", color: "#295b46", category: "forest", elevation: 600, temp: "cold", humidity: "mid", relief: "rolling", colorFamily: "boreal_forest", note: "寒冷な針葉樹林" },
-  { code: "CTG", name: "cold_taiga", jp: "寒冷タイガ", color: "#3e896a", category: "forest", elevation: 900, temp: "cold", humidity: "mid", relief: "rolling", colorFamily: "boreal_forest", note: "より寒冷な針葉樹林" },
-  { code: "MFR", name: "montane_forest", jp: "山地林", color: "#88cd7a", category: "forest", elevation: 1100, temp: "temperate", humidity: "mid", relief: "rugged", colorFamily: "temperate_forest", note: "斜面に広がる山地の森" },
-  { code: "SUB", name: "subalpine_forest", jp: "亜高山林", color: "#87c9ae", category: "forest", elevation: 1500, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "boreal_forest", note: "高標高帯の針葉樹林" },
+  { code: "FOR", name: "forest", jp: "森林", color: "#386b2d", category: "forest", elevation: 200, temp: "temperate", humidity: "mid", relief: "rolling", colorFamily: "temperate_forest", note: "温帯の広葉樹林" },
+  { code: "WDH", name: "wooded_hills", jp: "山林", color: "#40842a", category: "forest", elevation: 500, temp: "temperate", humidity: "mid", relief: "rugged", colorFamily: "temperate_forest", note: "丘陵地の森" },
+  { code: "TGA", name: "taiga", jp: "タイガ", color: "#204f3d", category: "forest", elevation: 600, temp: "cold", humidity: "mid", relief: "rolling", colorFamily: "boreal_forest", note: "寒冷な針葉樹林" },
+  { code: "CTG", name: "cold_taiga", jp: "寒冷タイガ", color: "#286348", category: "forest", elevation: 900, temp: "cold", humidity: "mid", relief: "rolling", colorFamily: "boreal_forest", note: "より寒冷な針葉樹林" },
+  { code: "MFR", name: "montane_forest", jp: "山地林", color: "#8ed07f", category: "forest", elevation: 1100, temp: "temperate", humidity: "mid", relief: "rugged", colorFamily: "temperate_forest", note: "斜面に広がる山地の森" },
+  { code: "SUB", name: "subalpine_forest", jp: "亜高山林", color: "#65a88e", category: "forest", elevation: 1500, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "boreal_forest", note: "高標高帯の針葉樹林" },
   // ジャングル
-  { code: "JGL", name: "lowland_jungle", jp: "平地ジャングル", color: "#15653d", category: "jungle", elevation: 100, temp: "hot", humidity: "wet", relief: "flat", colorFamily: "rainforest", note: "低地の熱帯雨林" },
-  { code: "DRF", name: "dry_forest", jp: "熱帯季節林", color: "#197647", category: "jungle", elevation: 300, temp: "hot", humidity: "mid", relief: "rolling", colorFamily: "rainforest", note: "乾季に落葉する熱帯林" },
-  { code: "DRU", name: "monsoon_upland", jp: "丘陵季節林", color: "#23a463", category: "jungle", elevation: 800, temp: "hot", humidity: "mid", relief: "rolling", colorFamily: "rainforest", note: "季節風が吹く丘陵の疎林" },
-  { code: "MJG", name: "montane_jungle", jp: "山地ジャングル", color: "#25ad69", category: "jungle", elevation: 900, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "rainforest", note: "高地の熱帯林" },
-  { code: "RFM", name: "montane_rainforest", jp: "中山ジャングル", color: "#31d382", category: "jungle", elevation: 1400, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "rainforest", note: "霧の少ない中標高の熱帯林" },
-  { code: "CLF", name: "cloud_forest", jp: "雲霧林", color: "#68dfa3", category: "jungle", elevation: 2000, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "rainforest", note: "霧に包まれた山地の熱帯林" },
+  { code: "JGL", name: "lowland_jungle", jp: "平地ジャングル", color: "#116b44", category: "jungle", elevation: 100, temp: "hot", humidity: "wet", relief: "flat", colorFamily: "rainforest", note: "低地の熱帯雨林" },
+  { code: "DRF", name: "dry_forest", jp: "熱帯季節林", color: "#228650", category: "jungle", elevation: 300, temp: "hot", humidity: "mid", relief: "rolling", colorFamily: "rainforest", note: "乾季に落葉する熱帯林" },
+  { code: "DRU", name: "monsoon_upland", jp: "丘陵季節林", color: "#1eb171", category: "jungle", elevation: 800, temp: "hot", humidity: "mid", relief: "rolling", colorFamily: "rainforest", note: "季節風が吹く丘陵の疎林" },
+  { code: "MJG", name: "montane_jungle", jp: "山地ジャングル", color: "#1bb268", category: "jungle", elevation: 900, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "rainforest", note: "高地の熱帯林" },
+  { code: "RFM", name: "montane_rainforest", jp: "中山ジャングル", color: "#24ce74", category: "jungle", elevation: 1400, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "rainforest", note: "霧の少ない中標高の熱帯林" },
+  { code: "CLF", name: "cloud_forest", jp: "雲霧林", color: "#6ce4a5", category: "jungle", elevation: 2000, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "rainforest", note: "霧に包まれた山地の熱帯林" },
   // 山岳・岩地
-  { code: "MSA", name: "mesa", jp: "メサ", color: "#9b4427", category: "mountain", elevation: 1000, temp: "hot", humidity: "dry", relief: "rugged", colorFamily: "rock_volcanic", note: "赤い岩層の台地" },
-  { code: "RPL", name: "rocky_plateau", jp: "岩石高原", color: "#b44f2d", category: "mountain", elevation: 1200, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "rock_volcanic", note: "岩がちの高原" },
-  { code: "VOL", name: "volcano", jp: "火山", color: "#d88164", category: "mountain", elevation: 1800, temp: "hot", humidity: "dry", relief: "peak", colorFamily: "rock_volcanic", note: "溶岩・火山灰の山" },
-  { code: "MTN", name: "mountain", jp: "山岳", color: "#2b2e31", category: "mountain", elevation: 2000, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "mountain_snowpeak", note: "岩肌の山地" },
-  { code: "ARK", name: "alpine_rock", jp: "高山岩稜", color: "#43474c", category: "mountain", elevation: 2800, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "mountain_snowpeak", note: "森林限界を超えた岩の稜線" },
-  { code: "HRK", name: "high_rock", jp: "高峰岩壁", color: "#5b6167", category: "mountain", elevation: 3600, temp: "cold", humidity: "dry", relief: "rugged", colorFamily: "mountain_snowpeak", note: "切り立った岩壁の山肌" },
+  { code: "MSA", name: "mesa", jp: "メサ", color: "#a04e32", category: "mountain", elevation: 1000, temp: "hot", humidity: "dry", relief: "rugged", colorFamily: "rock_volcanic", note: "赤い岩層の台地" },
+  { code: "RPL", name: "rocky_plateau", jp: "岩石高原", color: "#c6542e", category: "mountain", elevation: 1200, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "rock_volcanic", note: "岩がちの高原" },
+  { code: "VOL", name: "volcano", jp: "火山", color: "#da7461", category: "mountain", elevation: 1800, elevationMode: "relative", prominence: 1800, temp: "hot", humidity: "dry", relief: "peak", colorFamily: "rock_volcanic", inherit: ["base_elevation", "climate_cover"], note: "周辺基礎標高+初期比高1800m。山麓の気候被覆は周辺から継承" },
+  { code: "MTN", name: "mountain", jp: "山岳", color: "#2e3236", category: "mountain", elevation: 2000, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "mountain_snowpeak", note: "岩肌の山地" },
+  { code: "ARK", name: "alpine_rock", jp: "高山岩稜", color: "#4c535c", category: "mountain", elevation: 2800, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "mountain_snowpeak", note: "森林限界を超えた岩の稜線" },
+  { code: "HRK", name: "high_rock", jp: "高峰岩壁", color: "#545e6c", category: "mountain", elevation: 3600, temp: "cold", humidity: "dry", relief: "rugged", colorFamily: "mountain_snowpeak", note: "切り立った岩壁の山肌" },
   // 高山帯
-  { code: "ALG", name: "alpine_grassland", jp: "高山草原", color: "#5c663d", category: "alpine", elevation: 2500, temp: "cold", humidity: "mid", relief: "rolling", colorFamily: "alpine_grass", note: "森林限界上の草地" },
-  { code: "ALT", name: "alpine_tundra", jp: "高山ツンドラ", color: "#7e8c54", category: "alpine", elevation: 3000, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "alpine_grass", note: "高山の凍土帯" },
-  { code: "SNM", name: "snowy_mtn", jp: "雪の山岳", color: "#c4c7ca", category: "alpine", elevation: 3500, temp: "cold", humidity: "mid", relief: "peak", colorFamily: "mountain_snowpeak", note: "万年雪の高峰" },
-  { code: "AFF", name: "alpine_fell", jp: "高山荒原", color: "#acb889", category: "alpine", elevation: 3800, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "alpine_grass", note: "低木もまばらな高山の荒地" },
-  { code: "CHL", name: "cold_highland", jp: "寒冷高原", color: "#c1c9a6", category: "alpine", elevation: 4200, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "alpine_grass", note: "広く平坦な乾いた高地" },
-  { code: "HMT", name: "high_mountain", jp: "高山", color: "#d1d4d6", category: "alpine", elevation: 4800, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "mountain_snowpeak", note: "雪を頂く高標高の山地" },
-  { code: "PSN", name: "permanent_snow", jp: "万年雪冠", color: "#d6d9db", category: "alpine", elevation: 5500, temp: "cold", humidity: "wet", relief: "peak", colorFamily: "mountain_snowpeak", note: "一年中溶けない雪を頂く峰" },
-  { code: "XPK", name: "extreme_peak", jp: "超高山峰", color: "#e4e6e7", category: "alpine", elevation: 6800, temp: "cold", humidity: "dry", relief: "peak", colorFamily: "mountain_snowpeak", note: "空気の薄い超高標高の峰" },
-  { code: "HIM", name: "himalaya", jp: "極高山・ヒマラヤ", color: "#f4f5f5", category: "alpine", elevation: 8500, temp: "cold", humidity: "dry", relief: "peak", colorFamily: "mountain_snowpeak", note: "世界最高クラスの山頂" },
+  { code: "ALG", name: "alpine_grassland", jp: "高山草原", color: "#6b7847", category: "alpine", elevation: 2500, temp: "cold", humidity: "mid", relief: "rolling", colorFamily: "alpine_grass", note: "森林限界上の草地" },
+  { code: "ALT", name: "alpine_tundra", jp: "高山ツンドラ", color: "#818f4d", category: "alpine", elevation: 3000, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "alpine_grass", note: "高山の凍土帯" },
+  { code: "SNM", name: "snowy_mtn", jp: "雪の山岳", color: "#afb6bc", category: "alpine", elevation: 3500, temp: "cold", humidity: "mid", relief: "peak", colorFamily: "mountain_snowpeak", note: "万年雪の高峰" },
+  { code: "AFF", name: "alpine_fell", jp: "高山荒原", color: "#b7c09c", category: "alpine", elevation: 3800, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "alpine_grass", note: "低木もまばらな高山の荒地" },
+  { code: "CHL", name: "cold_highland", jp: "寒冷高原", color: "#c6d2a6", category: "alpine", elevation: 4200, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "alpine_grass", note: "広く平坦な乾いた高地" },
+  { code: "HMT", name: "high_mountain", jp: "高山", color: "#bec4c9", category: "alpine", elevation: 4800, temp: "cold", humidity: "mid", relief: "rugged", colorFamily: "mountain_snowpeak", note: "雪を頂く高標高の山地" },
+  { code: "PSN", name: "permanent_snow", jp: "万年雪冠", color: "#ced1d3", category: "alpine", elevation: 5500, temp: "cold", humidity: "wet", relief: "peak", colorFamily: "mountain_snowpeak", note: "一年中溶けない雪を頂く峰" },
+  { code: "XPK", name: "extreme_peak", jp: "超高山峰", color: "#dededf", category: "alpine", elevation: 6800, temp: "cold", humidity: "dry", relief: "peak", colorFamily: "mountain_snowpeak", note: "空気の薄い超高標高の峰" },
+  { code: "HIM", name: "himalaya", jp: "極高山・ヒマラヤ", color: "#f2f5f5", category: "alpine", elevation: 8500, temp: "cold", humidity: "dry", relief: "peak", colorFamily: "mountain_snowpeak", note: "世界最高クラスの山頂" },
   // 乾燥地
-  { code: "DEP", name: "depression", jp: "海面下盆地", color: "#be9c37", category: "arid", elevation: -200, temp: "hot", humidity: "dry", relief: "flat", colorFamily: "arid_warm", note: "海面より低い乾いた盆地" },
-  { code: "DSR", name: "desert", jp: "砂漠", color: "#cdae51", category: "arid", elevation: 200, temp: "hot", humidity: "dry", relief: "rolling", colorFamily: "arid_warm", note: "砂の乾燥地" },
-  { code: "THN", name: "thorn_scrub", jp: "半乾燥低木", color: "#d0b35d", category: "arid", elevation: 400, temp: "hot", humidity: "dry", relief: "flat", colorFamily: "arid_warm", note: "棘のある低木がまばらな乾燥地" },
-  { code: "DPL", name: "dry_plateau", jp: "乾燥高原", color: "#dec98c", category: "arid", elevation: 1000, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "arid_warm", note: "乾いた高原" },
-  { code: "CDS", name: "cold_desert", jp: "寒冷砂漠", color: "#7e6144", category: "arid", elevation: 1000, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "arid_cold", note: "寒冷で乾いた砂礫の大地" },
-  { code: "HDS", name: "highland_desert", jp: "高地砂漠", color: "#e8dab0", category: "arid", elevation: 1500, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "arid_warm", note: "標高の高い砂漠" },
-  { code: "CDM", name: "montane_cold_desert", jp: "山地寒冷砂漠", color: "#b18f6d", category: "arid", elevation: 2200, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "arid_cold", note: "斜面に広がる寒冷な乾燥地" },
-  { code: "CDH", name: "high_cold_desert", jp: "高地寒冷砂漠", color: "#cdb7a2", category: "arid", elevation: 3200, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "arid_cold", note: "標高の高い乾いた不毛の大地" },
-  { code: "SLT", name: "salt_flat", jp: "塩原", color: "#cdb8a2", category: "arid", elevation: 3600, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "arid_cold", note: "塩の結晶が広がる乾いた平地" },
+  { code: "DEP", name: "depression", jp: "海面下盆地", color: "#d4a93f", category: "arid", elevation: -200, temp: "hot", humidity: "dry", relief: "flat", colorFamily: "arid_warm", note: "海面より低い乾いた盆地" },
+  { code: "DSR", name: "desert", jp: "砂漠", color: "#d4bd6b", category: "arid", elevation: 200, temp: "hot", humidity: "dry", relief: "rolling", colorFamily: "arid_warm", note: "砂の乾燥地" },
+  { code: "THN", name: "thorn_scrub", jp: "半乾燥低木", color: "#dcbc5c", category: "arid", elevation: 400, temp: "hot", humidity: "dry", relief: "flat", colorFamily: "arid_warm", note: "棘のある低木がまばらな乾燥地" },
+  { code: "DPL", name: "dry_plateau", jp: "乾燥高原", color: "#dac78e", category: "arid", elevation: 1000, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "arid_warm", note: "乾いた高原" },
+  { code: "CDS", name: "cold_desert", jp: "寒冷砂漠", color: "#966a4a", category: "arid", elevation: 1000, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "arid_cold", note: "寒冷で乾いた砂礫の大地" },
+  { code: "HDS", name: "highland_desert", jp: "高地砂漠", color: "#f2e9c5", category: "arid", elevation: 1500, temp: "temperate", humidity: "dry", relief: "rolling", colorFamily: "arid_warm", note: "標高の高い砂漠" },
+  { code: "CDM", name: "montane_cold_desert", jp: "山地寒冷砂漠", color: "#ac9276", category: "arid", elevation: 2200, temp: "cold", humidity: "dry", relief: "rolling", colorFamily: "arid_cold", note: "斜面に広がる寒冷な乾燥地" },
+  { code: "CDH", name: "high_cold_desert", jp: "高地寒冷砂漠", color: "#d1c4b9", category: "arid", elevation: 3200, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "arid_cold", note: "標高の高い乾いた不毛の大地" },
+  { code: "SLT", name: "salt_flat", jp: "塩原", color: "#ccb396", category: "arid", elevation: 3600, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "arid_cold", inherit: ["elevation"], note: "塩の結晶が広がる乾いた平地。標高は周囲から継承" },
   // 寒冷・氷雪
-  { code: "PLR", name: "polar_desert", jp: "極地砂漠", color: "#91c5ca", category: "frozen", elevation: 100, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "ice_flat", note: "雪の少ない極地の裸地" },
-  { code: "SNW", name: "snowfield", jp: "雪原", color: "#94c7cc", category: "frozen", elevation: 300, temp: "cold", humidity: "mid", relief: "flat", colorFamily: "ice_flat", note: "積雪した平地" },
-  { code: "TND", name: "tundra", jp: "ツンドラ", color: "#98c9cd", category: "frozen", elevation: 400, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "ice_flat", note: "低地の凍土帯" },
-  { code: "ICE", name: "ice_sheet", jp: "氷床", color: "#9bcbcf", category: "frozen", elevation: 500, temp: "cold", humidity: "wet", relief: "flat", colorFamily: "ice_flat", note: "極地を覆う分厚い氷の層" },
-  { code: "IFD", name: "icefield", jp: "氷原", color: "#acd4d7", category: "frozen", elevation: 1200, temp: "cold", humidity: "wet", relief: "rolling", colorFamily: "ice_flat", note: "起伏のある氷の広がり" },
-  { code: "GLC", name: "glacier", jp: "氷河", color: "#a6b9c9", category: "frozen", elevation: 2000, temp: "cold", humidity: "wet", relief: "rugged", colorFamily: "glacier", note: "氷の大地" },
-  { code: "IDM", name: "ice_dome", jp: "氷冠高原", color: "#e3f1f2", category: "frozen", elevation: 3500, temp: "cold", humidity: "wet", relief: "flat", colorFamily: "ice_flat", note: "高く平らな氷の高原" },
-  { code: "HGL", name: "high_glacier", jp: "高地氷河", color: "#ccd7e0", category: "frozen", elevation: 4500, temp: "cold", humidity: "wet", relief: "rugged", colorFamily: "glacier", note: "高標高に広がる険しい氷河" },
+  { code: "PLR", name: "polar_desert", jp: "極地砂漠", color: "#92bfa9", category: "frozen", elevation: 100, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "polar_vegetated", note: "地衣類・コケがごく低密度に生える極地の裸地" },
+  { code: "SNW", name: "snowfield", jp: "雪原", color: "#a7cfba", category: "frozen", elevation: 300, temp: "cold", humidity: "mid", relief: "flat", colorFamily: "polar_vegetated", note: "雪の下に草・低木が存在し得る積雪平地" },
+  { code: "TND", name: "tundra", jp: "ツンドラ", color: "#709d89", category: "frozen", elevation: 400, temp: "cold", humidity: "dry", relief: "flat", colorFamily: "polar_vegetated", note: "コケ・地衣類・草本・矮性低木が生える凍土帯" },
+  { code: "ISH", name: "ice_shelf", jp: "棚氷", color: "#4ca9ca", category: "coastal", elevation: 50, temp: "cold", humidity: "wet", relief: "flat", surfaceElevation: 50, bedElevation: -600, iceThickness: 450, surfaceRelief: "flat", bedRelief: "rolling", iceGrounding: "floating", colorFamily: "ocean_deep", note: "陸上氷床と接続し、海水上に浮かぶ棚氷。氷底と海底の間に海水を残す" },
+  { code: "ICE", name: "ice_sheet", jp: "低地氷床", color: "#7ec3d9", category: "frozen", elevation: 500, temp: "cold", humidity: "wet", relief: "flat", surfaceElevation: 500, bedElevation: 0, iceThickness: 500, surfaceRelief: "flat", bedRelief: "flat", iceGrounding: "grounded", colorFamily: "ice_flat", note: "低地岩盤に接地する沿岸・低地の氷床" },
+  { code: "IFD", name: "icefield", jp: "高原氷原", color: "#7fb9da", category: "frozen", elevation: 1200, temp: "cold", humidity: "wet", relief: "rolling", surfaceElevation: 1200, bedElevation: 500, iceThickness: 700, surfaceRelief: "rolling", bedRelief: "rolling", iceGrounding: "grounded", colorFamily: "ice_flat", note: "高原・緩斜面の岩盤を覆う接地氷原" },
+  { code: "BIC", name: "basin_ice_sheet", jp: "海面下盆地氷床", color: "#97c7d7", category: "frozen", elevation: 1800, temp: "cold", humidity: "wet", relief: "flat", surfaceElevation: 1800, bedElevation: -700, iceThickness: 2500, surfaceRelief: "flat", bedRelief: "rolling", iceGrounding: "grounded", colorFamily: "ice_flat", note: "海面下盆地を厚く埋める接地氷床" },
+  { code: "GLC", name: "glacier", jp: "山岳氷河", color: "#9bacbf", category: "frozen", elevation: 2000, temp: "cold", humidity: "wet", relief: "rugged", surfaceElevation: 2000, bedElevation: 1200, iceThickness: 800, surfaceRelief: "rugged", bedRelief: "rugged", iceGrounding: "grounded", colorFamily: "glacier", note: "山地・谷地形の岩盤上を流れる氷河" },
+  { code: "BMI", name: "buried_mountain_ice", jp: "埋没山地氷床", color: "#aad3e7", category: "frozen", elevation: 2500, temp: "cold", humidity: "wet", relief: "rolling", surfaceElevation: 2500, bedElevation: 500, iceThickness: 2000, surfaceRelief: "rolling", bedRelief: "rugged", iceGrounding: "grounded", colorFamily: "ice_flat", note: "滑らかな氷面の下に山地・谷が埋没する接地氷床" },
+  { code: "IDM", name: "ice_dome", jp: "氷冠高原", color: "#c8e3ee", category: "frozen", elevation: 3500, temp: "cold", humidity: "wet", relief: "flat", surfaceElevation: 3500, bedElevation: 500, iceThickness: 3000, surfaceRelief: "flat", bedRelief: "rolling", iceGrounding: "grounded", colorFamily: "ice_flat", note: "厚い氷によって形成された高く平らな氷冠" },
+  { code: "HGL", name: "high_glacier", jp: "高地氷河", color: "#b4c8d6", category: "frozen", elevation: 4500, temp: "cold", humidity: "wet", relief: "rugged", surfaceElevation: 4500, bedElevation: 3800, iceThickness: 700, surfaceRelief: "rugged", bedRelief: "rugged", iceGrounding: "grounded", colorFamily: "glacier", note: "高標高の岩稜・谷を覆う氷河" },
   // 湿地
-  { code: "WET", name: "wetland", jp: "湿地", color: "#38756b", category: "wetland", elevation: 50, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "低地の湿った土地" },
-  { code: "MOR", name: "high_moor", jp: "高層湿原", color: "#9fd1c8", category: "wetland", elevation: 1200, temp: "cold", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "高地の湿原" },
+  { code: "WET", name: "wetland", jp: "湿地", color: "#428376", category: "wetland", elevation: 50, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "低地の湿った土地" },
+  { code: "MOR", name: "high_moor", jp: "高層湿原", color: "#8ac8c1", category: "wetland", elevation: 1200, temp: "cold", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "高地の湿原" },
+  // 内陸水面。標高は周囲の陸地から継承し、気温は地理圏+解決後標高から導出する。
+  { code: "LAK", name: "lake", jp: "湖", color: "#3094b8", category: "inland_water", elevation: 100, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "freshwater", inherit: ["elevation"], note: "淡水の恒久的な内陸水面。河川・湿原はWET/MORを使う" },
+  { code: "SLK", name: "saline_lake", jp: "塩湖", color: "#5b8495", category: "inland_water", elevation: 0, temp: "temperate", humidity: "dry", relief: "flat", colorFamily: "saline_water", inherit: ["elevation"], note: "外洋から閉じた塩水湖。乾いた塩原はSLTを使う" },
   // 水辺・海洋
-  { code: "TRN", name: "ocean_trench", jp: "海溝", color: "#102437", category: "coastal", elevation: -8000, temp: "cold", humidity: "wet", relief: "rugged", colorFamily: "ocean_deep", note: "深海底の裂け目" },
-  { code: "DPO", name: "deep_ocean", jp: "深海", color: "#1e4267", category: "coastal", elevation: -4000, temp: "cold", humidity: "wet", relief: "rolling", colorFamily: "ocean_deep", note: "光の届かない深海底" },
-  { code: "SHF", name: "shelf_sea", jp: "浅海・大陸棚", color: "#2c6196", category: "coastal", elevation: -100, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "ocean_deep", note: "陸に近い浅い海域" },
-  { code: "OCN", name: "ocean", jp: "海", color: "#3270ae", category: "coastal", elevation: 0, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "ocean_deep", note: "海洋" },
-  { code: "MNG", name: "mangrove", jp: "マングローブ", color: "#356e65", category: "coastal", elevation: 0, temp: "hot", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "熱帯の汽水域に茂る林" },
+  { code: "TRN", name: "ocean_trench", jp: "海溝", color: "#152b40", category: "coastal", elevation: -8000, temp: "cold", humidity: "wet", relief: "rugged", colorFamily: "ocean_deep", note: "深海底の裂け目" },
+  { code: "DPO", name: "deep_ocean", jp: "深海", color: "#1b3a67", category: "coastal", elevation: -4000, temp: "cold", humidity: "wet", relief: "rolling", colorFamily: "ocean_deep", note: "光の届かない深海底" },
+  { code: "SHF", name: "shelf_sea", jp: "浅海・大陸棚", color: "#1a4b74", category: "coastal", elevation: -100, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "ocean_deep", note: "陸に近い浅い海域" },
+  { code: "OCN", name: "ocean", jp: "海", color: "#3873a8", category: "coastal", elevation: 0, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "ocean_deep", note: "海洋" },
+  { code: "MNG", name: "mangrove", jp: "マングローブ", color: "#3d706c", category: "coastal", elevation: 0, temp: "hot", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "熱帯の汽水域に茂る林" },
   { code: "BCH", name: "beach", jp: "浜", color: "#ffe1b2", category: "coastal", elevation: 5, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "beach", note: "砂浜・海岸線" },
 ];
 
@@ -222,34 +238,88 @@ const ZONES = [
   // 極地
   { code: "ARC", jp: "北極圏", color: "#aaaaaa", group: "極地" },
   { code: "ANT", jp: "南極圏", color: "#eeeeee", group: "極地" },
+  // セントラル
+  { code: "CEN", jp: "セントラル", color: "#00bfa5", group: "セントラル" },
 ];
 const zoneByCode = new Map(ZONES.map((zone) => [zone.code, zone]));
 
-// 被覆チェック(生息域データは habitat-data.js = draft から生成)
-const COV = buildCoverage(HABITAT.species);
+// 被覆チェック(生息域データは habitat-data.js = draft から生成)。
+// セントラル(CEN)は当面、植生=地中海(MED)の動物を継承する(生成ファイルは手編集禁止のためランタイムで付与)。
+const ZONE_HABITAT_ALIAS = { CEN: "MED" };
+// セントラルは被覆チェックの対象外(px集計に含めない・デッド/未塗り判定しない)。
+const COVERAGE_EXEMPT_ZONES = new Set(["CEN"]);
+
+function aliasedHabitatSpecies() {
+  return HABITAT.species.map((s) => {
+    const extra = [];
+    for (const [alias, src] of Object.entries(ZONE_HABITAT_ALIAS)) {
+      if (s.zones.includes(src) && !s.zones.includes(alias)) extra.push(alias);
+    }
+    return extra.length ? { ...s, zones: [...s.zones, ...extra] } : s;
+  });
+}
+
+const COV = buildCoverage(aliasedHabitatSpecies());
+// 自動修正(近傍zone塗替)がセントラルを塗り広げないよう、修正候補からは除外する。
+for (const set of Object.values(COV.zok)) {
+  for (const z of COVERAGE_EXEMPT_ZONES) set.delete(z);
+}
+
+// ---- 区画ティアレイヤー(レイヤー3 / parcel_tier_map)。docs/parcel-tier-layer-spec.md v0.1 ----
+// 土地一次販売の大区画帯。塗るのは主要都市周辺だけで、未塗り(`___`)が既定 = 通常の 1px 販売。
+// 実際の区画タイリングは blockland/tools/gen_parcels.py が生成する(本ツールは帯を指定するだけ)。
+const TIER_UNPAINTED = "___";
+const TIER_SCHEME = "parcel-tier-v1";
+const PARCEL_TIERS = [
+  { code: "CR9", jp: "大都市中心部(9px帯)", color: "#d81b60", group: "区画ティア" },
+  { code: "RG4", jp: "大都市外縁(4px帯)", color: "#fb8c00", group: "区画ティア" },
+];
+const tierByCode = new Map(PARCEL_TIERS.map((tier) => [tier.code, tier]));
 
 // アクティブレイヤー抽象化(A方針: 描画先グリッド+パレットを差し替えて既存コードパスを共用)
 function isZoneLayer() {
   return state.activeLayer === "zone";
 }
+function isTierLayer() {
+  return state.activeLayer === "tier";
+}
+// レイヤー1の上に重なる塗りレイヤー(未塗り `___` を持ち、消しゴムが使える)。
+function isOverlayLayer() {
+  return isZoneLayer() || isTierLayer();
+}
 function activeGrid() {
+  if (isTierLayer()) return state.tierGrid;
   return isZoneLayer() ? state.zoneGrid : state.grid;
 }
 function activePalette() {
+  if (isTierLayer()) return PARCEL_TIERS;
   return isZoneLayer() ? ZONES : BIOMES;
 }
 function activeByCode() {
+  if (isTierLayer()) return tierByCode;
   return isZoneLayer() ? zoneByCode : biomeByCode;
 }
+// アクティブレイヤーの未塗りセンチネル(レイヤー1は未塗りを持たない)。
+function activeUnpaintedCode() {
+  if (isTierLayer()) return TIER_UNPAINTED;
+  return isZoneLayer() ? ZONE_UNPAINTED : null;
+}
+function activeMaskSet() {
+  if (isTierLayer()) return state.tierMask;
+  return isZoneLayer() ? state.zoneMask : state.mask;
+}
 function getSelectedCode() {
+  if (isTierLayer()) return state.selectedTierCode;
   return isZoneLayer() ? state.selectedZoneCode : state.selectedCode;
 }
 function setSelectedCode(code) {
-  if (isZoneLayer()) state.selectedZoneCode = code;
+  if (isTierLayer()) state.selectedTierCode = code;
+  else if (isZoneLayer()) state.selectedZoneCode = code;
   else state.selectedCode = code;
 }
 function isWaterCell(x, y) {
-  return isOceanDeepBiome(biomeByCode.get(state.grid?.[y]?.[x]));
+  // レイヤー2の塗り可否判定用。棚氷(ISH)など roam>0 の陸は塗れるよう除外する。
+  return isZoneWaterBiome(biomeByCode.get(state.grid?.[y]?.[x]));
 }
 // zoneGrid をレイヤー1の寸法に合わせる(重なる範囲は保持・不足は未塗りで補う)。
 function ensureZoneGrid() {
@@ -263,6 +333,19 @@ function ensureZoneGrid() {
     next.push(row);
   }
   state.zoneGrid = next;
+}
+// tierGrid をレイヤー1の寸法に合わせる(重なる範囲は保持・不足は未塗りで補う)。
+function ensureTierGrid() {
+  const next = [];
+  for (let y = 0; y < state.height; y++) {
+    const row = [];
+    for (let x = 0; x < state.width; x++) {
+      const prev = state.tierGrid?.[y]?.[x];
+      row.push(tierByCode.has(prev) ? prev : TIER_UNPAINTED);
+    }
+    next.push(row);
+  }
+  state.tierGrid = next;
 }
 
 const AUTOSAVE_KEY = "blockland-map-maker-autosave";
@@ -281,6 +364,9 @@ const REPLACE_MODES = [
   { value: "always", label: "条件なし" },
 ];
 const TOOL_VALUES = new Set(["paint", "fill", "picker", "guide", "pan", "select", "crop"]);
+const LAYER_VALUES = new Set(["biome", "zone", "tier"]);
+// レイヤー2・3(重なり塗りレイヤー)で使えるツール。それ以外はレイヤー1専用。
+const OVERLAY_TOOLS = new Set(["paint", "fill", "picker", "pan", "zone-erase", "zone-magic-erase"]);
 let autosaveTimer = null;
 let autosaveWriteChain = Promise.resolve();
 let mapImageData = null;
@@ -297,10 +383,15 @@ const state = {
   selectedZoneCode: "NEW",
   zoneTransparent: false,
   zoneBiomeFilter: "", // "" = 制限なし。biomeコードを入れるとそのバイオームのセルにのみ塗れる
+  tierGrid: [],
+  selectedTierCode: "CR9",
+  tierMask: new Set(), // レイヤー3(区画ティア)で塗り替え不可にする tier コード
 
   coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
+  coordMarker: null, // 座標一覧から選んだセルを示す一時マーカー {x,y}
   highlight: new Set(),
   mask: new Set(),
+  zoneMask: new Set(), // レイヤー2(地理圏)で塗り替え不可にする zone コード
   zoom: 4,
   brushSize: 1,
   tool: "paint",
@@ -344,12 +435,15 @@ const els = {
   paletteHint: document.getElementById("paletteHint"),
   layerBiomeBtn: document.getElementById("layerBiomeBtn"),
   layerZoneBtn: document.getElementById("layerZoneBtn"),
+  layerTierBtn: document.getElementById("layerTierBtn"),
+  exportTierJsonBtn: document.getElementById("exportTierJsonBtn"),
   zoneTransRow: document.getElementById("zoneTransRow"),
   zoneTransToggle: document.getElementById("zoneTransToggle"),
   zoneFilterRow: document.getElementById("zoneFilterRow"),
   zoneBiomeFilter: document.getElementById("zoneBiomeFilter"),
   exportZoneJsonBtn: document.getElementById("exportZoneJsonBtn"),
   importZoneInput: document.getElementById("importZoneInput"),
+  importTierInput: document.getElementById("importTierInput"),
   exportMapSetBtn: document.getElementById("exportMapSetBtn"),
   exportMapSetAsBtn: document.getElementById("exportMapSetAsBtn"),
   importMapSetBtn: document.getElementById("importMapSetBtn"),
@@ -358,8 +452,13 @@ const els = {
   coveragePanel: document.getElementById("coveragePanel"),
   coverageCheckBtn: document.getElementById("coverageCheckBtn"),
   coverageFixBtn: document.getElementById("coverageFixBtn"),
+  coverageFillBtn: document.getElementById("coverageFillBtn"),
   coverageShowToggle: document.getElementById("coverageShowToggle"),
   coverageResult: document.getElementById("coverageResult"),
+  coordModal: document.getElementById("coordModal"),
+  coordModalTitle: document.getElementById("coordModalTitle"),
+  coordModalList: document.getElementById("coordModalList"),
+  coordModalClose: document.getElementById("coordModalClose"),
   toolField: document.getElementById("toolField"),
   brushSizeField: document.getElementById("brushSizeField"),
   brushSizeLabel: document.getElementById("brushSizeLabel"),
@@ -387,6 +486,7 @@ const els = {
 
 const DOCUMENT_STATE_KEYS = [
   "width", "height", "grid", "activeLayer", "zoneGrid", "zoneTransparent", "zoneBiomeFilter",
+  "tierGrid",
   "coverage", "zoom", "guidePoints", "showGrid", "replaceRules", "replacePreviewActive",
   "selection", "selectInteraction", "pendingSelectionEdit", "cropInteraction", "pendingCrop",
   "undoStack", "redoStack", "aspectRatioLocked", "aspectRatio",
@@ -418,6 +518,7 @@ function capturePanelState() {
     sidebarTab: activeSidebarTab(),
     importScale: els.importScale?.value || "1",
     canvasSizeMode: document.querySelector('input[name="canvasSizeMode"]:checked')?.value || "stretch",
+    canvasAnchor: getCanvasAnchor(),
     noiseRadius: els.noiseRadius?.value || "8",
     noiseDensity: els.noiseDensity?.value || "35",
     noiseJitter: els.noiseJitter?.value || "3",
@@ -451,6 +552,7 @@ function createBlankDocumentState(width = 256, height = 256) {
     zoneGrid: createGrid(width, height, ZONE_UNPAINTED),
     zoneTransparent: false,
     zoneBiomeFilter: "",
+    tierGrid: createGrid(width, height, TIER_UNPAINTED),
     coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
     zoom: 4,
     guidePoints: [],
@@ -485,6 +587,10 @@ function applyPanelState(panelState = {}) {
   const sizeMode = panelState.canvasSizeMode === "canvas" ? "canvas" : "stretch";
   const sizeModeInput = document.querySelector(`input[name="canvasSizeMode"][value="${sizeMode}"]`);
   if (sizeModeInput) sizeModeInput.checked = true;
+  const anchor = panelState.canvasAnchor in CANVAS_ANCHOR_LABELS ? panelState.canvasAnchor : "center";
+  const anchorInput = document.querySelector(`input[name="canvasAnchor"][value="${anchor}"]`);
+  if (anchorInput) anchorInput.checked = true;
+  syncCanvasAnchorUi();
   if (els.noiseRadius) els.noiseRadius.value = panelState.noiseRadius || "8";
   if (els.noiseDensity) els.noiseDensity.value = panelState.noiseDensity || "35";
   if (els.noiseJitter) els.noiseJitter.value = panelState.noiseJitter || "3";
@@ -560,12 +666,12 @@ function restoreDocumentState(documentRecord) {
   state.optionKeyHeld = false;
   blmapFileHandle = documentRecord.fileHandle || null;
   applyPanelState(documentRecord.panelState);
-  els.zoomRange.value = String(state.zoom);
+  syncZoomUi();
   els.showGridToggle.checked = state.showGrid;
   els.zoneTransToggle.checked = state.zoneTransparent;
   buildZoneBiomeFilter();
   if (els.zoneBiomeFilter) els.zoneBiomeFilter.value = state.zoneBiomeFilter || "";
-  if (state.activeLayer === "zone" && !new Set(["paint", "fill", "picker", "pan"]).has(state.tool)) {
+  if (isOverlayLayer() && !OVERLAY_TOOLS.has(state.tool)) {
     state.tool = "paint";
   }
   updateLayerUi();
@@ -736,13 +842,31 @@ function isOceanDeepCode(code) {
   return isOceanDeepBiome(biomeByCode.get(code));
 }
 
+function isInlandWaterBiome(biome) {
+  return Boolean(biome && biome.category === "inland_water");
+}
+
+function isWaterBiome(biome) {
+  return isOceanDeepBiome(biome) || isInlandWaterBiome(biome);
+}
+
+// レイヤー2(地理圏)の観点で「水域＝塗り不要/塗れない」セルか。
+// 海洋ファミリーでも roam>0 の棚氷(ISH)などは陸として塗れる(例外)。
+function isZoneWaterBiome(biome) {
+  // zone未割当なのは海洋だけ。LAK/SLKは周辺陸の地理圏を持ち、気候導出に使う。
+  return Boolean(biome && isOceanDeepBiome(biome) && !(HABITAT.roam[biome.code] > 0));
+}
+function isZoneWaterCode(code) {
+  return isZoneWaterBiome(biomeByCode.get(code));
+}
+
 function getReplaceMatchContext() {
   const familyCodes = new Map();
   for (const biome of BIOMES) {
     if (!familyCodes.has(biome.colorFamily)) familyCodes.set(biome.colorFamily, new Set());
     familyCodes.get(biome.colorFamily).add(biome.code);
   }
-  const landCodes = new Set(BIOMES.filter((biome) => !isOceanDeepBiome(biome)).map((biome) => biome.code));
+  const landCodes = new Set(BIOMES.filter((biome) => !isWaterBiome(biome)).map((biome) => biome.code));
   return { familyCodes, landCodes };
 }
 
@@ -818,8 +942,11 @@ function serializeCurrentDocument() {
     activeLayer: state.activeLayer,
     selectedZoneCode: state.selectedZoneCode,
     zoneRows: (state.zoneGrid.length ? state.zoneGrid : []).map((row) => row.join("")),
+    selectedTierCode: state.selectedTierCode,
+    tierRows: (state.tierGrid.length ? state.tierGrid : []).map((row) => row.join("")),
     highlight: [...state.highlight],
     mask: [...state.mask],
+    zoneMask: [...state.zoneMask],
     zoom: state.zoom,
     brushSize: state.brushSize,
     tool: state.tool,
@@ -851,6 +978,8 @@ function serializeDocumentRecord(documentRecord) {
     activeLayer: data.activeLayer,
     selectedZoneCode: state.selectedZoneCode,
     zoneRows: data.zoneGrid.map((row) => row.join("")),
+    selectedTierCode: state.selectedTierCode,
+    tierRows: (data.tierGrid ?? []).map((row) => row.join("")),
     highlight: [...state.highlight],
     mask: [...state.mask],
     zoom: data.zoom,
@@ -881,6 +1010,9 @@ function serializeAutosave() {
       selectedZoneCode: state.selectedZoneCode,
       highlight: [...state.highlight],
       mask: [...state.mask],
+      zoneMask: [...state.zoneMask],
+      selectedTierCode: state.selectedTierCode,
+      tierMask: [...state.tierMask],
       tool: state.tool,
       brushSize: state.brushSize,
     },
@@ -1080,8 +1212,21 @@ function applyLegacyAutosaveData(data) {
       }
     }
   }
+  state.tierGrid = [];
+  ensureTierGrid();
+  if (Array.isArray(data.tierRows)) {
+    for (let y = 0; y < state.height; y++) {
+      const row = data.tierRows[y];
+      if (typeof row !== "string") continue;
+      for (let x = 0; x < state.width; x++) {
+        const code = row.slice(x * 3, x * 3 + 3);
+        if (tierByCode.has(code)) state.tierGrid[y][x] = code;
+      }
+    }
+  }
   state.selectedZoneCode = zoneByCode.has(data.selectedZoneCode) ? data.selectedZoneCode : "NEW";
-  state.activeLayer = data.activeLayer === "zone" ? "zone" : "biome";
+  state.selectedTierCode = tierByCode.has(data.selectedTierCode) ? data.selectedTierCode : "CR9";
+  state.activeLayer = LAYER_VALUES.has(data.activeLayer) ? data.activeLayer : "biome";
   const selectedCode = migrateLegacyCode(data.selectedCode);
   state.selectedCode = biomeByCode.has(selectedCode) ? selectedCode : "PLN";
   state.highlight = new Set(
@@ -1094,7 +1239,13 @@ function applyLegacyAutosaveData(data) {
       ? data.mask.map((code) => migrateLegacyCode(code)).filter((code) => biomeByCode.has(code))
       : [],
   );
-  state.zoom = typeof data.zoom === "number" ? Math.min(32, Math.max(1, data.zoom)) : 4;
+  state.zoneMask = new Set(
+    Array.isArray(data.zoneMask) ? data.zoneMask.filter((code) => zoneByCode.has(code)) : [],
+  );
+  state.tierMask = new Set(
+    Array.isArray(data.tierMask) ? data.tierMask.filter((code) => tierByCode.has(code)) : [],
+  );
+  state.zoom = typeof data.zoom === "number" ? normalizeZoom(data.zoom) : 4;
   state.brushSize = normalizeBrushSize(data.brushSize);
   state.tool = TOOL_VALUES.has(data.tool) ? data.tool : "paint";
   state.guidePoints = Array.isArray(data.guidePoints) ? data.guidePoints : [];
@@ -1112,7 +1263,7 @@ function applyLegacyAutosaveData(data) {
   state.redoStack = [];
   state.replacePreviewActive = false;
 
-  els.zoomRange.value = String(state.zoom);
+  syncZoomUi();
   if (typeof data.noiseRadius === "number") els.noiseRadius.value = String(data.noiseRadius);
   if (typeof data.noiseDensity === "number") els.noiseDensity.value = String(data.noiseDensity);
   if (typeof data.noiseJitter === "number") els.noiseJitter.value = String(data.noiseJitter);
@@ -1154,6 +1305,13 @@ function applyAutosaveData(data) {
     Array.isArray(common.mask)
       ? common.mask.map((code) => migrateLegacyCode(code)).filter((code) => biomeByCode.has(code))
       : [],
+  );
+  state.zoneMask = new Set(
+    Array.isArray(common.zoneMask) ? common.zoneMask.filter((code) => zoneByCode.has(code)) : [],
+  );
+  state.selectedTierCode = tierByCode.has(common.selectedTierCode) ? common.selectedTierCode : "CR9";
+  state.tierMask = new Set(
+    Array.isArray(common.tierMask) ? common.tierMask.filter((code) => tierByCode.has(code)) : [],
   );
   state.tool = TOOL_VALUES.has(common.tool) ? common.tool : "paint";
   state.brushSize = normalizeBrushSize(common.brushSize);
@@ -1386,8 +1544,33 @@ function bindPinchZoom() {
   }, { capture: true });
 }
 
+// スライダーは ZOOM_LEVELS のインデックスを値に持つ(1未満は0.25刻み、1以上は1刻み)
+const ZOOM_LEVELS = [0.25, 0.5, 0.75, ...Array.from({ length: 32 }, (_, i) => i + 1)];
+const ZOOM_MIN = ZOOM_LEVELS[0];
+const ZOOM_MAX = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
+
+function normalizeZoom(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 4;
+  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, num));
+  return clamped >= 1 ? Math.round(clamped) : Math.round(clamped * 4) / 4;
+}
+
+function zoomSliderIndex(zoom) {
+  let best = 0;
+  for (let i = 1; i < ZOOM_LEVELS.length; i++) {
+    if (Math.abs(ZOOM_LEVELS[i] - zoom) < Math.abs(ZOOM_LEVELS[best] - zoom)) best = i;
+  }
+  return best;
+}
+
+function syncZoomUi() {
+  els.zoomRange.value = String(zoomSliderIndex(state.zoom));
+  els.zoomLabel.textContent = `${state.zoom}x`;
+}
+
 function applyZoom(nextZoom, anchorClientX, anchorClientY) {
-  const clamped = Math.min(32, Math.max(1, Math.round(nextZoom)));
+  const clamped = normalizeZoom(nextZoom);
   if (clamped === state.zoom) return false;
 
   const wrapRect = wrap.getBoundingClientRect();
@@ -1398,7 +1581,7 @@ function applyZoom(nextZoom, anchorClientX, anchorClientY) {
   const mapY = (viewY - CANVAS_INSET) / oldZoom;
 
   state.zoom = clamped;
-  els.zoomRange.value = String(state.zoom);
+  syncZoomUi();
   resizeCanvases(false);
 
   const newViewX = mapX * state.zoom + CANVAS_INSET;
@@ -1410,8 +1593,8 @@ function applyZoom(nextZoom, anchorClientX, anchorClientY) {
 }
 
 function resizeCanvases(centerScroll = true) {
-  const pxW = state.width * state.zoom;
-  const pxH = state.height * state.zoom;
+  const pxW = Math.round(state.width * state.zoom);
+  const pxH = Math.round(state.height * state.zoom);
   if (canvas.width !== state.width || canvas.height !== state.height) {
     canvas.width = state.width;
     canvas.height = state.height;
@@ -1440,8 +1623,28 @@ function renderedPixelColor(x, y) {
       : rgb;
   }
 
+  if (isTierLayer()) {
+    // レイヤー1を下敷きに、塗り済みティアを重ねる(海もマスクしない = 沿岸都市を塗れる)。
+    const underlay = hexToRgb(biome.color);
+    const tier = tierByCode.get(state.tierGrid?.[y]?.[x]);
+    if (!tier) {
+      return {
+        r: Math.round(underlay.r * 0.5 + 128 * 0.5),
+        g: Math.round(underlay.g * 0.5 + 128 * 0.5),
+        b: Math.round(underlay.b * 0.5 + 128 * 0.5),
+      };
+    }
+    const rgb = hexToRgb(tier.color);
+    return {
+      r: Math.round(rgb.r * 0.55 + underlay.r * 0.45),
+      g: Math.round(rgb.g * 0.55 + underlay.g * 0.45),
+      b: Math.round(rgb.b * 0.55 + underlay.b * 0.45),
+    };
+  }
+
   const zone = zoneByCode.get(state.zoneGrid?.[y]?.[x]);
-  if (isOceanDeepBiome(biome)) {
+  // 真の水域(海)だけ暗トーンに落とす。棚氷ISHなど陸扱いの海洋ファミリーは陸として描く。
+  if (isZoneWaterBiome(biome)) {
     const rgb = hexToRgb(biome.color);
     return {
       r: Math.round(rgb.r * 0.35),
@@ -1561,6 +1764,7 @@ function renderGuide() {
   renderBrushCursor();
   renderSelection();
   renderDeadOverlay();
+  renderCoordMarker();
   renderCropOverlay();
   if (state.guidePoints.length < 2) return;
   guideCtx.save();
@@ -1784,16 +1988,18 @@ function confirmPendingCrop() {
   syncSelectionConfirmUi();
   pushUndo();
   const prevZone = state.zoneGrid;
+  const prevTier = state.tierGrid;
+  const fitsCurrent = (grid) => grid?.length === state.height && grid[0]?.length === state.width;
   const cropped = cropGridToRect(state.grid, rect);
-  const zoneCropped =
-    prevZone?.length === state.height && prevZone[0]?.length === state.width
-      ? cropGridToRect(prevZone, rect)
-      : null;
+  const zoneCropped = fitsCurrent(prevZone) ? cropGridToRect(prevZone, rect) : null;
+  const tierCropped = fitsCurrent(prevTier) ? cropGridToRect(prevTier, rect) : null;
   state.grid = cropped.grid;
   state.width = cropped.width;
   state.height = cropped.height;
   state.zoneGrid = zoneCropped?.grid ?? [];
+  state.tierGrid = tierCropped?.grid ?? [];
   ensureZoneGrid();
+  ensureTierGrid();
   clearSelection();
   restorePaintToolAfterCrop();
   resizeCanvases();
@@ -1843,10 +2049,60 @@ function bakePendingFromDisplayed() {
     clearPendingSelectionEdit({ silent: true });
     return;
   }
+  let scaleTransform = null;
+  let isShrink = false;
+  if (state.selectInteraction?.type === "scale") {
+    const t = currentScaleAffine(state.selectInteraction);
+    // 元エントリと累積変換を保存し、次のスケールが原データから生成できるようにする
+    scaleTransform = { sourceEntries: state.selectInteraction.sourceEntries, sx: t.sx, sy: t.sy, tx: t.tx, ty: t.ty };
+    isShrink = t.sx < 1 || t.sy < 1;
+  }
+  // クロスタブ複製中の追加変形でも複製セマンティクス(元を消さない)を維持する
+  const crossTabTransfer = state.pendingSelectionEdit?.crossTabTransfer || null;
+  // レイヤー2を同一変換で追従させる(setPendingSelectionEdit で pending を差し替える前に取得)。
+  const zoneCells = getDisplayedSelectionZoneCells();
   setPendingSelectionEdit({
     cells: new Map(cells),
     entries: entriesFromCells(cells),
+    clearCode: "DPO",
+    fillCleared: !isShrink,
+    zoneCells,
+    ...(scaleTransform ? { scaleTransform } : {}),
+    ...(crossTabTransfer ? { crossTabTransfer } : {}),
   });
+}
+
+function updateScaleInteractionFromPointer(uniform) {
+  const interaction = state.selectInteraction;
+  if (interaction?.type !== "scale") return;
+  const pointF = state.lastCanvasPointFloat;
+  if (!pointF) return;
+  interaction.scale =
+    interaction.mode === "scale-corner"
+      ? computeScaleFromCorner(interaction.baseBounds, interaction.handle, pointF, uniform)
+      : computeScaleFromEdge(interaction.baseBounds, interaction.handle, pointF, uniform);
+  renderGuide();
+}
+
+// このドラッグのスケール率(表示ボックス基準)を累積変換へ合成した対角アフィンを返す。
+// center 空間で d = a + (d-a)*f を base(sx,sy,tx,ty) と合成 → new_s = f*s, new_t = f*t + a*(1-f)
+function currentScaleAffine(interaction) {
+  const base = interaction.baseTransform;
+  const s = interaction.scale;
+  if (!s) return base;
+  return {
+    sx: s.scaleX * base.sx,
+    sy: s.scaleY * base.sy,
+    tx: s.scaleX * base.tx + s.anchorX * (1 - s.scaleX),
+    ty: s.scaleY * base.ty + s.anchorY * (1 - s.scaleY),
+  };
+}
+
+function scaledDisplayCells(interaction) {
+  const t = currentScaleAffine(interaction);
+  return cellsFromEntries(
+    transformEntriesAffine(interaction.sourceEntries, t.sx, t.sy, t.tx, t.ty),
+  );
 }
 
 function cancelPendingSelectionEdit() {
@@ -1864,15 +2120,27 @@ function confirmPendingSelectionEdit() {
   }
   state.pendingSelectionEdit = null;
   syncSelectionConfirmUi();
-  pushUndo();
+  // 移動元セル(レイヤー2をクリアする対象)を、biome を書き換える前に控える
+  const zoneSourceKeys = pending.zoneCells ? [...state.selection.cells.keys()] : null;
+  // レイヤー2も変えるので両レイヤーを1手で戻せる undo を積む
+  if (pending.zoneCells) pushUndoBiomeAndZone();
+  else pushUndo();
   const result = applySelectionContentReplace(
     state.grid,
     state.selection.cells,
     pending.cells,
     mapDims(),
     (x, y) => canPaint(x, y),
+    { clearCode: pending.clearCode, fillCleared: pending.fillCleared },
   );
   state.grid = result.grid;
+  // レイヤー2をレイヤー1と同じ形で移動(移動元は未塗りへ、移動先へ塗りを配置)。
+  // 最終陸セル=移動先セル+隙間補完セル(拡大時)。
+  if (pending.zoneCells) {
+    const finalKeys = new Set(result.cells.keys());
+    for (const key of result.gapFilledKeys ?? []) finalKeys.add(key);
+    applyZoneSelectionTransform(zoneSourceKeys, pending.zoneCells, finalKeys);
+  }
   state.selection.cells = result.cells;
   state.selection.entries = entriesFromCells(result.cells);
   render();
@@ -1882,6 +2150,51 @@ function confirmPendingSelectionEdit() {
   if (result.stayed > 0) parts.push(`${result.stayed} マスは移動不可`);
   setMessage(parts.join("、"));
   flushAutosave();
+}
+
+// レイヤー2をレイヤー1の投げ縄変形に追従させる。
+// 移動元セル(移動先に無いもの)を未塗りへ戻し、移動先セルへ塗りを配置する。
+// 拡大で生じる隙間は、最終的な陸セル(finalCells)の内側に限って塗り済み zone を伝播させ、
+// biome(隙間補完で中実になる)と同じ形になるようにする。海側へは広げない。
+function applyZoneSelectionTransform(sourceKeys, zoneCells, finalSet) {
+  ensureZoneGrid();
+  const next = state.zoneGrid.map((row) => row.slice());
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < state.width && y < state.height;
+  const targetKeys = new Set(zoneCells.keys());
+  for (const key of sourceKeys) {
+    if (targetKeys.has(key)) continue;
+    const [x, y] = key.split(",").map(Number);
+    if (inBounds(x, y)) next[y][x] = ZONE_UNPAINTED;
+  }
+  for (const [key, code] of zoneCells) {
+    const [x, y] = key.split(",").map(Number);
+    if (inBounds(x, y)) next[y][x] = code;
+  }
+  // 拡大時の隙間埋め: 最終陸セルの範囲内でのみ、隣接の塗り済み zone を伝播
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const key of finalSet) {
+      const [x, y] = key.split(",").map(Number);
+      if (!inBounds(x, y) || next[y][x] !== ZONE_UNPAINTED) continue;
+      const counts = new Map();
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inBounds(nx, ny) || !finalSet.has(`${nx},${ny}`)) continue;
+        const c = next[ny][nx];
+        if (c === ZONE_UNPAINTED) continue;
+        counts.set(c, (counts.get(c) || 0) + 1);
+      }
+      if (!counts.size) continue;
+      let best = null;
+      let bestCount = -1;
+      for (const [c, n] of counts) if (n > bestCount) { best = c; bestCount = n; }
+      next[y][x] = best;
+      changed = true;
+    }
+  }
+  state.zoneGrid = next;
 }
 
 function confirmCrossTabSelectionTransfer(pending) {
@@ -1903,14 +2216,6 @@ function confirmCrossTabSelectionTransfer(pending) {
   }
 
   pushUndo();
-  const sourceState = sourceDocument.state;
-  sourceState.undoStack.push({
-    layer: "biome",
-    snapshot: sourceState.grid.map((row) => row.join("")).join("\n"),
-  });
-  if (sourceState.undoStack.length > 80) sourceState.undoStack.shift();
-  sourceState.redoStack.length = 0;
-
   const inserted = applySelectionContentReplace(
     state.grid,
     new Map(),
@@ -1918,18 +2223,6 @@ function confirmCrossTabSelectionTransfer(pending) {
     mapDims(),
     (x, y) => canPaint(x, y),
   );
-  const removed = applySelectionContentReplace(
-    sourceState.grid,
-    transfer.sourceCells,
-    new Map(),
-    { width: sourceState.width, height: sourceState.height },
-    (x, y) => x >= 0 && y >= 0 && x < sourceState.width && y < sourceState.height,
-  );
-  sourceState.grid = removed.grid;
-  sourceState.selection = null;
-  sourceState.selectInteraction = null;
-  sourceState.pendingSelectionEdit = null;
-
   state.grid = inserted.grid;
   state.selection = {
     cells: inserted.cells,
@@ -1938,7 +2231,7 @@ function confirmCrossTabSelectionTransfer(pending) {
   state.pendingSelectionEdit = null;
   syncSelectionConfirmUi();
   render();
-  setMessage(`「${transfer.sourceTitle}」から ${inserted.moved} マス移動しました`);
+  setMessage(`「${transfer.sourceTitle}」から ${inserted.moved} マス複製しました（移動元は保持）`);
   flushAutosave();
 }
 
@@ -2009,13 +2302,7 @@ function getDisplayedSelectionCells() {
     return cellsFromEntries(baseEntries);
   }
   if (state.selectInteraction?.type === "scale") {
-    const { scale, baseEntries } = state.selectInteraction;
-    if (scale && (scale.scaleX !== 1 || scale.scaleY !== 1)) {
-      return cellsFromEntries(
-        scaleEntries(baseEntries, scale.anchorX, scale.anchorY, scale.scaleX, scale.scaleY),
-      );
-    }
-    return cellsFromEntries(baseEntries);
+    return scaledDisplayCells(state.selectInteraction);
   }
   if (state.selectInteraction?.type === "move") {
     const { offset, baseCells } = state.selectInteraction;
@@ -2029,6 +2316,50 @@ function getDisplayedSelectionCells() {
   }
 
   return working.cells;
+}
+
+// 変形中の基準位置における「現在のレイヤー2コード」。
+// 連続変形では直前の pending.zoneCells を、無ければ実 zoneGrid を参照する。
+function zoneCodeAtBase(key) {
+  const pendingZone = state.pendingSelectionEdit?.zoneCells;
+  if (pendingZone?.has(key)) return pendingZone.get(key);
+  const [x, y] = key.split(",").map(Number);
+  return state.zoneGrid?.[y]?.[x] ?? ZONE_UNPAINTED;
+}
+
+// getDisplayedSelectionCells と同じ位置変換を、コードだけレイヤー2に差し替えて適用する。
+// これによりレイヤー1の投げ縄変形にレイヤー2が同一形状で追従できる。
+function getDisplayedSelectionZoneCells() {
+  if (!state.selection) return null;
+  const interaction = state.selectInteraction;
+
+  if (interaction?.type === "rotate") {
+    const { angle, center, baseEntries } = interaction;
+    const zoneEntries = baseEntries.map((e) => ({ x: e.x, y: e.y, code: zoneCodeAtBase(`${e.x},${e.y}`) }));
+    if (angle !== 0 && center) return cellsFromEntries(rotateEntries(zoneEntries, center.cx, center.cy, angle));
+    return cellsFromEntries(zoneEntries);
+  }
+  if (interaction?.type === "scale") {
+    const t = currentScaleAffine(interaction);
+    const zoneEntries = interaction.sourceEntries.map((e) => ({ x: e.x, y: e.y, code: zoneCodeAtBase(`${e.x},${e.y}`) }));
+    return cellsFromEntries(transformEntriesAffine(zoneEntries, t.sx, t.sy, t.tx, t.ty));
+  }
+  if (interaction?.type === "move") {
+    const { offset, baseCells } = interaction;
+    const dx = offset?.dx ?? 0;
+    const dy = offset?.dy ?? 0;
+    const display = new Map();
+    for (const [key] of baseCells) {
+      const [x, y] = key.split(",").map(Number);
+      display.set(`${x + dx},${y + dy}`, zoneCodeAtBase(key));
+    }
+    return display;
+  }
+
+  const working = getWorkingSelection();
+  const out = new Map();
+  for (const key of working.cells.keys()) out.set(key, zoneCodeAtBase(key));
+  return out;
 }
 
 function updateSelectionTabHover(event) {
@@ -2234,21 +2565,32 @@ function snapshotOfLayer(layer) {
     ensureZoneGrid();
     return state.zoneGrid.map((row) => row.join("")).join("\n");
   }
+  if (layer === "tier") {
+    ensureTierGrid();
+    return state.tierGrid.map((row) => row.join("")).join("\n");
+  }
   sanitizeStateGrid();
   return state.grid.map((row) => row.join("")).join("\n");
 }
 
+// 3文字コードの行文字列を現在の寸法のグリッドへ戻す。寸法不一致なら null。
+function gridFromSnapshot(snapshot) {
+  const grid = snapshot.split("\n").map((row) => {
+    const cells = [];
+    for (let i = 0; i < row.length; i += 3) cells.push(row.slice(i, i + 3));
+    return cells;
+  });
+  if (grid.length !== state.height || (grid[0]?.length ?? 0) !== state.width) return null;
+  return grid;
+}
+
 function restoreLayerSnapshot(layer, snapshot) {
-  if (layer === "zone") {
-    const rows = snapshot.split("\n");
-    const grid = rows.map((row) => {
-      const cells = [];
-      for (let i = 0; i < row.length; i += 3) cells.push(row.slice(i, i + 3));
-      return cells;
-    });
-    if (grid.length !== state.height || (grid[0]?.length ?? 0) !== state.width) return false;
-    state.zoneGrid = grid;
-    if (state.activeLayer !== "zone") setActiveLayer("zone");
+  if (layer === "zone" || layer === "tier") {
+    const grid = gridFromSnapshot(snapshot);
+    if (!grid) return false;
+    if (layer === "zone") state.zoneGrid = grid;
+    else state.tierGrid = grid;
+    if (state.activeLayer !== layer) setActiveLayer(layer);
     else render();
     return true;
   }
@@ -2257,6 +2599,34 @@ function restoreLayerSnapshot(layer, snapshot) {
 
 function pushUndo() {
   state.undoStack.push({ layer: state.activeLayer, snapshot: snapshotOfLayer(state.activeLayer) });
+  if (state.undoStack.length > 80) state.undoStack.shift();
+  state.redoStack.length = 0;
+}
+
+function zoneSnapshotString() {
+  ensureZoneGrid();
+  return state.zoneGrid.map((row) => row.join("")).join("\n");
+}
+
+function applyZoneSnapshotString(snapshot) {
+  const rows = snapshot.split("\n");
+  const grid = rows.map((row) => {
+    const cells = [];
+    for (let i = 0; i < row.length; i += 3) cells.push(row.slice(i, i + 3));
+    return cells;
+  });
+  if (grid.length !== state.height || (grid[0]?.length ?? 0) !== state.width) return false;
+  state.zoneGrid = grid;
+  return true;
+}
+
+// レイヤー1操作がレイヤー2も変える場合(投げ縄移動など)に両レイヤーを1手で戻せるようにする。
+function pushUndoBiomeAndZone() {
+  state.undoStack.push({
+    layer: "biome",
+    snapshot: snapshotOfLayer("biome"),
+    zoneSnapshot: zoneSnapshotString(),
+  });
   if (state.undoStack.length > 80) state.undoStack.shift();
   state.redoStack.length = 0;
 }
@@ -2298,12 +2668,18 @@ function restoreSnapshot(snapshot) {
 function undo() {
   if (!state.undoStack.length) return;
   const previous = state.undoStack.pop();
-  const current = { layer: previous.layer, snapshot: snapshotOfLayer(previous.layer) };
+  const hasZone = previous.zoneSnapshot != null;
+  const current = {
+    layer: previous.layer,
+    snapshot: snapshotOfLayer(previous.layer),
+    ...(hasZone ? { zoneSnapshot: zoneSnapshotString() } : {}),
+  };
   if (!restoreLayerSnapshot(previous.layer, previous.snapshot)) {
     state.undoStack.push(previous);
     setMessage("Undo に失敗しました（スナップショットを復元できません）");
     return;
   }
+  if (hasZone && applyZoneSnapshotString(previous.zoneSnapshot)) render();
   state.redoStack.push(current);
   flushAutosave();
 }
@@ -2311,20 +2687,31 @@ function undo() {
 function redo() {
   if (!state.redoStack.length) return;
   const next = state.redoStack.pop();
-  const current = { layer: next.layer, snapshot: snapshotOfLayer(next.layer) };
+  const hasZone = next.zoneSnapshot != null;
+  const current = {
+    layer: next.layer,
+    snapshot: snapshotOfLayer(next.layer),
+    ...(hasZone ? { zoneSnapshot: zoneSnapshotString() } : {}),
+  };
   if (!restoreLayerSnapshot(next.layer, next.snapshot)) {
     state.redoStack.push(next);
     setMessage("Redo に失敗しました（スナップショットを復元できません）");
     return;
   }
+  if (hasZone && applyZoneSnapshotString(next.zoneSnapshot)) render();
   state.undoStack.push(current);
   flushAutosave();
 }
 
 function canPaint(x, y) {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
+  if (isTierLayer()) {
+    // レイヤー3は水域マスク・限定塗りを持たない(非売セルの除外は gen_parcels.py の責務)。
+    return !state.tierMask.has(state.tierGrid[y]?.[x]);
+  }
   if (isZoneLayer()) {
     if (isWaterCell(x, y)) return false; // 地理圏は水域(海)には塗れない
+    if (state.zoneMask.has(state.zoneGrid[y]?.[x])) return false; // マスクした地理圏は塗り替え不可
     // バイオーム限定塗り: フィルタ指定時は、その biome のセルにのみ塗れる
     if (state.zoneBiomeFilter && state.grid[y][x] !== state.zoneBiomeFilter) return false;
     return true;
@@ -2339,7 +2726,7 @@ function isOptionPickActive(event) {
 function pickBiomeAt(x, y) {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return;
   const code = activeGrid()[y][x];
-  if (isZoneLayer() && !zoneByCode.has(code)) return; // 未塗り/海はスポイト不可
+  if (isOverlayLayer() && !activeByCode().has(code)) return; // 未塗り/海はスポイト不可
   setSelectedCode(code);
   syncPaletteState();
   render();
@@ -2356,7 +2743,7 @@ function syncCanvasCursor() {
     hideBrushCursor();
     return;
   }
-  const isPaint = state.tool === "paint";
+  const isPaint = state.tool === "paint" || (isOverlayLayer() && state.tool === "zone-erase");
   if (isPaint && state.brushSize > 1) {
     canvas.style.cursor = "none";
   } else if (state.tool === "select") {
@@ -2411,7 +2798,8 @@ function updateBrushCursor(point) {
     hideBrushCursor();
     return;
   }
-  if (state.optionKeyHeld || state.tool !== "paint" || state.brushSize === 1) {
+  const isBrushTool = state.tool === "paint" || (isOverlayLayer() && state.tool === "zone-erase");
+  if (state.optionKeyHeld || !isBrushTool || state.brushSize === 1) {
     hideBrushCursor();
     return;
   }
@@ -2431,13 +2819,14 @@ function updateBrushCursor(point) {
   }
 
   hideBrushCursor();
-  if (state.tool === "paint" && state.brushSize > 4) {
+  if (isBrushTool && state.brushSize > 4) {
     renderGuide();
   }
 }
 
 function renderBrushCursor() {
-  if (!state.lastCanvasPoint || state.replacePreviewActive || state.optionKeyHeld || state.tool !== "paint") {
+  const isBrushTool = state.tool === "paint" || (isOverlayLayer() && state.tool === "zone-erase");
+  if (!state.lastCanvasPoint || state.replacePreviewActive || state.optionKeyHeld || !isBrushTool) {
     return;
   }
   if (state.brushSize <= 4) return;
@@ -2468,8 +2857,9 @@ function paintCell(cx, cy, code = getSelectedCode()) {
     if (!canPaint(x, y)) continue;
     const changed = grid[y][x] !== code;
     grid[y][x] = code;
-    // レイヤー1で水域にしたセルはレイヤー2を未塗りに戻す(zone-layer-spec.md §5)
-    if (!isZoneLayer() && isOceanDeepCode(code) && state.zoneGrid?.[y]) {
+    // レイヤー1で水域にしたセルはレイヤー2を未塗りに戻す(zone-layer-spec.md §5)。
+    // 棚氷(ISH)など陸扱いの海洋ファミリーは塗りを保持する。
+    if (!isOverlayLayer() && isZoneWaterCode(code) && state.zoneGrid?.[y]) {
       state.zoneGrid[y][x] = ZONE_UNPAINTED;
     }
     if (changed) queueMapCellRender(x, y);
@@ -2499,6 +2889,54 @@ function linePaint(a, b, code = getSelectedCode()) {
   }
 }
 
+// レイヤー2・3 共通のブラシ型消しゴム(対象はアクティブレイヤーのグリッド)。
+function eraseZoneBrush(cx, cy) {
+  const grid = activeGrid();
+  const empty = activeUnpaintedCode();
+  if (!empty) return 0;
+  const cells = brushPaintCells(cx, cy, state.brushSize);
+  const changed = cells.filter(({ x, y }) => canPaint(x, y) && grid[y]?.[x] !== empty);
+  const erased = eraseZoneCells(grid, cells, (x, y) => canPaint(x, y), empty);
+  if (erased > 0) {
+    for (const { x, y } of changed) queueMapCellRender(x, y);
+    invalidateCoverageIfShown();
+  }
+  return erased;
+}
+
+function lineEraseZone(a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy), 1);
+  for (let i = 0; i <= steps; i++) {
+    eraseZoneBrush(Math.round(a.x + (dx * i) / steps), Math.round(a.y + (dy * i) / steps));
+  }
+  render();
+}
+
+function magicEraseZone(x, y) {
+  const empty = activeUnpaintedCode();
+  if (!empty) return 0;
+  const erased = eraseConnectedZone(
+    activeGrid(),
+    x,
+    y,
+    (px, py) => canPaint(px, py),
+    empty,
+  );
+  if (erased > 0) {
+    invalidateCoverageIfShown();
+    render();
+    setMessage(
+      isTierLayer()
+        ? `接続する同ティアを ${erased} マス消去しました`
+        : `接続する同色の地理圏を ${erased} マス消去しました`,
+    );
+    scheduleAutosave();
+  }
+  return erased;
+}
+
 function floodFillBiomeLayer(x, y) {
   if (!canPaint(x, y)) return;
   const from = state.grid[y][x];
@@ -2516,7 +2954,7 @@ function floodFillBiomeLayer(x, y) {
     if (point.x < 0 || point.y < 0 || point.x >= state.width || point.y >= state.height) continue;
     if (grid[point.y][point.x] !== from || !canPaint(point.x, point.y)) continue;
     grid[point.y][point.x] = to;
-    if (isOceanDeepCode(to) && state.zoneGrid?.[point.y]) {
+    if (isZoneWaterCode(to) && state.zoneGrid?.[point.y]) {
       state.zoneGrid[point.y][point.x] = ZONE_UNPAINTED;
     }
     queue.push({ x: point.x + 1, y: point.y });
@@ -2577,9 +3015,39 @@ function floodFillZoneLayer(x, y) {
   render();
 }
 
+// レイヤー3の塗りつぶし: 同一ティアの連結領域だけを塗る(レイヤー2と違いバイオーム境界に縛られない)。
+function floodFillTierLayer(x, y) {
+  if (!canPaint(x, y)) return;
+  const from = state.tierGrid[y][x];
+  const to = getSelectedCode();
+  if (from === to) return;
+  pushUndo();
+  const grid = state.tierGrid; // pushUndo() の ensureTierGrid() で配列が作り直されるため後に取る
+  const queue = [{ x, y }];
+  const seen = new Set();
+  while (queue.length) {
+    const point = queue.pop();
+    const key = `${point.x},${point.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const px = point.x;
+    const py = point.y;
+    if (px < 0 || py < 0 || px >= state.width || py >= state.height) continue;
+    if (grid[py][px] !== from || !canPaint(px, py)) continue;
+    grid[py][px] = to;
+    queue.push({ x: px + 1, y: py }, { x: px - 1, y: py }, { x: px, y: py + 1 }, { x: px, y: py - 1 });
+  }
+  scheduleAutosave();
+  render();
+}
+
 function floodFill(x, y) {
   if (state.activeLayer === "zone") {
     floodFillZoneLayer(x, y);
+    return;
+  }
+  if (state.activeLayer === "tier") {
+    floodFillTierLayer(x, y);
     return;
   }
   floodFillBiomeLayer(x, y);
@@ -2637,14 +3105,8 @@ function getSelectionBoxGeometry() {
   const rotateOutset = Math.max(0.55, 10 / state.zoom);
 
   if (state.selectInteraction?.type === "scale") {
-    const { baseBounds, baseEntries, scale } = state.selectInteraction;
-    let bounds = baseBounds;
-    if (scale && (scale.scaleX !== 1 || scale.scaleY !== 1)) {
-      const preview = cellsFromEntries(
-        scaleEntries(baseEntries, scale.anchorX, scale.anchorY, scale.scaleX, scale.scaleY),
-      );
-      bounds = selectionBounds(preview) || bounds;
-    }
+    const bounds = selectionBounds(scaledDisplayCells(state.selectInteraction))
+      || state.selectInteraction.baseBounds;
     if (!bounds) return null;
     return getSelectionBoxHandles(bounds, 0, rotateOutset);
   }
@@ -2789,6 +3251,31 @@ function getCanvasSizeMode() {
   return selected?.value === "canvas" ? "canvas" : "stretch";
 }
 
+const CANVAS_ANCHOR_LABELS = {
+  "top-left": "左上",
+  top: "上",
+  "top-right": "右上",
+  left: "左",
+  center: "中央",
+  right: "右",
+  "bottom-left": "左下",
+  bottom: "下",
+  "bottom-right": "右下",
+};
+
+function getCanvasAnchor() {
+  const value = document.querySelector('input[name="canvasAnchor"]:checked')?.value;
+  return value in CANVAS_ANCHOR_LABELS ? value : "center";
+}
+
+function syncCanvasAnchorUi() {
+  const enabled = getCanvasSizeMode() === "canvas";
+  document.getElementById("canvasAnchorField")?.classList.toggle("disabled", !enabled);
+  document.querySelectorAll('input[name="canvasAnchor"]').forEach((input) => {
+    input.disabled = !enabled;
+  });
+}
+
 function applyCanvasSize(rawWidth, rawHeight) {
   const width = parsePositiveInt(rawWidth);
   const height = parsePositiveInt(rawHeight);
@@ -2801,9 +3288,10 @@ function applyCanvasSize(rawWidth, rawHeight) {
     return;
   }
   const mode = getCanvasSizeMode();
+  const anchor = getCanvasAnchor();
   const modeLabel =
     mode === "canvas"
-      ? "切り取り／海余白（縮小は中央切り取り、拡大は周囲に海）"
+      ? `切り取り／海余白（起点: ${CANVAS_ANCHOR_LABELS[anchor]}）`
       : "伸縮（最近傍）";
   const ok = window.confirm(
     `マップサイズを ${state.width}×${state.height} → ${width}×${height} に変更します。\n方法: ${modeLabel}\nよろしいですか？`,
@@ -2815,23 +3303,27 @@ function applyCanvasSize(rawWidth, rawHeight) {
   }
   pushUndo();
   ensureZoneGrid(); // 変換前に zoneGrid を旧寸法へ揃える
+  ensureTierGrid(); // レイヤー3も同様
   if (mode === "canvas") {
-    state.grid = resizeGridCanvas(state.grid, width, height, "OCN");
-    state.zoneGrid = resizeGridCanvas(state.zoneGrid, width, height, ZONE_UNPAINTED);
+    state.grid = resizeGridCanvas(state.grid, width, height, "DPO", anchor);
+    state.zoneGrid = resizeGridCanvas(state.zoneGrid, width, height, ZONE_UNPAINTED, anchor);
+    state.tierGrid = resizeGridCanvas(state.tierGrid, width, height, TIER_UNPAINTED, anchor);
   } else {
-    state.grid = resizeGrid(state.grid, width, height, "OCN");
+    state.grid = resizeGrid(state.grid, width, height, "DPO");
     state.zoneGrid = resizeGrid(state.zoneGrid, width, height, ZONE_UNPAINTED); // レイヤー2も同じ伸縮
+    state.tierGrid = resizeGrid(state.tierGrid, width, height, TIER_UNPAINTED); // レイヤー3も同じ伸縮
   }
   state.width = width;
   state.height = height;
   ensureZoneGrid(); // 念のため整合(通常は不変)
+  ensureTierGrid();
   if (state.aspectRatioLocked) state.aspectRatio = width / height;
   clearSelection();
   resizeCanvases();
   render();
   setMessage(
     mode === "canvas"
-      ? `サイズを ${width}×${height} に変更しました（切り取り／海余白）`
+      ? `サイズを ${width}×${height} に変更しました（切り取り／海余白・起点: ${CANVAS_ANCHOR_LABELS[anchor]}）`
       : `サイズを ${width}×${height} に変更しました（伸縮）`,
   );
 }
@@ -2855,10 +3347,25 @@ function biomesGroupedByColorFamily() {
     }));
 }
 
+function biomeTooltip(biome) {
+  const parts = [];
+  if (typeof biome.elevation === "number") parts.push(`標高 ${biome.elevation}m`);
+  if (typeof biome.surfaceElevation === "number" && typeof biome.bedElevation === "number") {
+    parts.push(`氷表 ${biome.surfaceElevation}m / 氷底 ${biome.bedElevation}m`);
+    if (typeof biome.iceThickness === "number") parts.push(`氷厚 ${biome.iceThickness}m`);
+  }
+  const head = `${biome.jp}(${biome.code})`;
+  return parts.length ? `${head}｜${parts.join("｜")}` : head;
+}
+
 function createPaletteRow(biome) {
   const row = document.createElement("div");
   row.className = "palette-row";
   row.dataset.code = biome.code;
+  row.title = biomeTooltip(biome);
+  const elev = typeof biome.elevation === "number"
+    ? `<span class="biome-elev">${biome.elevation}m</span>`
+    : "";
   row.innerHTML = `
     <input class="highlight-toggle" type="checkbox" title="ハイライト">
     <input class="mask-toggle" type="checkbox" title="マスク">
@@ -2866,6 +3373,7 @@ function createPaletteRow(biome) {
     <span class="biome-name">
       <strong>${biome.jp}</strong>
       <span class="biome-meta">${biome.code}</span>
+      ${elev}
     </span>
   `;
   row.addEventListener("click", (event) => {
@@ -2893,16 +3401,52 @@ function createZoneRow(zone) {
   row.className = "palette-row zone-row";
   row.dataset.code = zone.code;
   row.innerHTML = `
+    <input class="mask-toggle" type="checkbox" title="マスク">
     <span class="swatch" style="background:${zone.color}"></span>
     <span class="biome-name">
       <strong>${zone.jp}</strong>
       <span class="biome-meta">${zone.code}</span>
     </span>
   `;
-  row.addEventListener("click", () => {
+  row.addEventListener("click", (event) => {
+    if (event.target.matches("input")) return;
     state.selectedZoneCode = zone.code;
     syncPaletteState();
     render();
+  });
+  row.querySelector(".mask-toggle").addEventListener("change", (event) => {
+    if (event.target.checked) state.zoneMask.add(zone.code);
+    else state.zoneMask.delete(zone.code);
+    syncPaletteState();
+    scheduleAutosave();
+  });
+  return row;
+}
+
+// レイヤー3のパレット行(構造はレイヤー2と同じ。選択先とマスク集合だけが違う)。
+function createTierRow(tier) {
+  const row = document.createElement("div");
+  row.className = "palette-row zone-row";
+  row.dataset.code = tier.code;
+  row.innerHTML = `
+    <input class="mask-toggle" type="checkbox" title="マスク">
+    <span class="swatch" style="background:${tier.color}"></span>
+    <span class="biome-name">
+      <strong>${tier.jp}</strong>
+      <span class="biome-meta">${tier.code}</span>
+    </span>
+  `;
+  row.addEventListener("click", (event) => {
+    if (event.target.matches("input")) return;
+    state.selectedTierCode = tier.code;
+    syncPaletteState();
+    render();
+  });
+  row.querySelector(".mask-toggle").addEventListener("change", (event) => {
+    if (event.target.checked) state.tierMask.add(tier.code);
+    else state.tierMask.delete(tier.code);
+    syncPaletteState();
+    scheduleAutosave();
   });
   return row;
 }
@@ -2923,7 +3467,19 @@ function zonesGroupedByGroup() {
 
 function buildPalette() {
   els.paletteList.innerHTML = "";
-  if (isZoneLayer()) {
+  if (isTierLayer()) {
+    const section = document.createElement("section");
+    section.className = "palette-family";
+    const title = document.createElement("h3");
+    title.className = "palette-family-title";
+    title.textContent = "区画ティア";
+    section.appendChild(title);
+    const rows = document.createElement("div");
+    rows.className = "palette-family-rows";
+    for (const tier of PARCEL_TIERS) rows.appendChild(createTierRow(tier));
+    section.appendChild(rows);
+    els.paletteList.appendChild(section);
+  } else if (isZoneLayer()) {
     for (const group of zonesGroupedByGroup()) {
       const section = document.createElement("section");
       section.className = "palette-family";
@@ -2957,29 +3513,43 @@ function buildPalette() {
 
 function syncPaletteState() {
   const selected = getSelectedCode();
+  const maskSet = activeMaskSet();
   for (const row of els.paletteList.querySelectorAll(".palette-row")) {
     const code = row.dataset.code;
     row.classList.toggle("selected", code === selected);
-    row.classList.toggle("masked", state.mask.has(code));
+    row.classList.toggle("masked", maskSet.has(code));
     const highlightToggle = row.querySelector(".highlight-toggle");
     const maskToggle = row.querySelector(".mask-toggle");
     if (highlightToggle) highlightToggle.checked = state.highlight.has(code);
-    if (maskToggle) maskToggle.checked = state.mask.has(code);
+    if (maskToggle) maskToggle.checked = maskSet.has(code);
   }
 }
+
+const LAYER_HEADINGS = {
+  biome: "バイオーム",
+  zone: "地理圏(レイヤー2)",
+  tier: "区画ティア(レイヤー3)",
+};
+const LAYER_HINTS = {
+  biome: "チェックONでハイライト。マスクONの色は塗り替え不可。",
+  zone: "レイヤー1を淡色下敷きに、陸だけを地理圏で塗る。海は自動割当。マスクONの地理圏は塗り替え不可。",
+  tier: "レイヤー1を下敷きに、主要都市の周辺だけを大区画帯で塗る。未塗り=通常の1px販売。全面を塗る必要はない。",
+};
 
 function updateLayerUi() {
   if (els.layerBiomeBtn) els.layerBiomeBtn.classList.toggle("active", state.activeLayer === "biome");
   if (els.layerZoneBtn) els.layerZoneBtn.classList.toggle("active", state.activeLayer === "zone");
-  if (els.paletteHeading) els.paletteHeading.textContent = isZoneLayer() ? "地理圏(レイヤー2)" : "バイオーム";
+  if (els.layerTierBtn) els.layerTierBtn.classList.toggle("active", state.activeLayer === "tier");
+  if (els.paletteHeading) els.paletteHeading.textContent = LAYER_HEADINGS[state.activeLayer] ?? LAYER_HEADINGS.biome;
   if (els.paletteHint) {
-    els.paletteHint.textContent = isZoneLayer()
-      ? "レイヤー1を淡色下敷きに、陸だけを30圏で塗る。海は自動割当。"
-      : "チェックONでハイライト。マスクONの色は塗り替え不可。";
+    els.paletteHint.textContent = LAYER_HINTS[state.activeLayer] ?? LAYER_HINTS.biome;
   }
   if (els.coveragePanel) els.coveragePanel.hidden = !isZoneLayer();
   if (els.zoneTransRow) els.zoneTransRow.hidden = !isZoneLayer();
   if (els.zoneFilterRow) els.zoneFilterRow.hidden = !isZoneLayer();
+  for (const tool of els.toolField.querySelectorAll("[data-zone-tool]")) {
+    tool.hidden = !isOverlayLayer(); // 消しゴムはレイヤー2・3で使う
+  }
   if (!isZoneLayer() && state.coverage.showDead) {
     state.coverage.showDead = false;
     if (els.coverageShowToggle) els.coverageShowToggle.checked = false;
@@ -2987,12 +3557,12 @@ function updateLayerUi() {
 }
 
 function setActiveLayer(layer) {
-  if (layer !== "biome" && layer !== "zone") return;
+  if (!LAYER_VALUES.has(layer)) return;
   state.activeLayer = layer;
-  if (layer === "zone") {
-    ensureZoneGrid();
-    const zoneTools = new Set(["paint", "fill", "picker", "pan"]);
-    if (!zoneTools.has(state.tool)) {
+  if (layer === "zone") ensureZoneGrid();
+  if (layer === "tier") ensureTierGrid();
+  if (isOverlayLayer()) {
+    if (!OVERLAY_TOOLS.has(state.tool)) {
       state.tool = "paint";
       syncToolUi();
     }
@@ -3009,7 +3579,7 @@ function buildZoneBiomeFilter() {
   for (const group of biomesGroupedByColorFamily()) {
     opts.push(`<optgroup label="${group.label}">`);
     for (const b of group.biomes) {
-      if (isOceanDeepBiome(b)) continue; // 海は塗れないので除外
+      if (isZoneWaterBiome(b)) continue; // 海は塗れないので除外(棚氷ISHなど陸は含める)
       opts.push(`<option value="${b.code}">${b.jp}(${b.code})</option>`);
     }
     opts.push("</optgroup>");
@@ -3019,15 +3589,43 @@ function buildZoneBiomeFilter() {
 }
 
 // ---- 被覆チェック(zone_map の出現ゼロピクセル検査 & 近傍zone塗替) ----
+// 海(被覆対象外=roam無し)の上に取り残されたレイヤー2の塗りを未塗りへ戻す。
+// 棚氷ISHなど roam>0 の水域は陸として塗りが必要なので対象外。
+function clearZoneOnOceanCells() {
+  ensureZoneGrid();
+  let cleared = 0;
+  for (let y = 0; y < state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      const b = state.grid[y]?.[x];
+      if (state.zoneGrid[y][x] === ZONE_UNPAINTED) continue;
+      if (isZoneWaterCode(b)) {
+        state.zoneGrid[y][x] = ZONE_UNPAINTED;
+        cleared++;
+      }
+    }
+  }
+  return cleared;
+}
+
 function runCoverageCheck() {
   ensureZoneGrid();
-  const r = findDead(state.grid, state.zoneGrid, state.width, state.height, HABITAT.roam, COV.alive);
+  // 被覆チェック前に海上の取り残し塗りを掃除(px 集計とデータ整合のため)
+  const snapshotBefore = zoneSnapshotString();
+  const cleared = clearZoneOnOceanCells();
+  if (cleared > 0) {
+    state.undoStack.push({ layer: "zone", snapshot: snapshotBefore });
+    if (state.undoStack.length > 80) state.undoStack.shift();
+    state.redoStack.length = 0;
+  }
+  const r = findDead(state.grid, state.zoneGrid, state.width, state.height, HABITAT.roam, COV.alive, COVERAGE_EXEMPT_ZONES);
   state.coverage.dead = r.dead;
   state.coverage.unpainted = r.unpainted;
   state.coverage.checked = r.checked;
   state.coverage.byPair = r.byPair;
+  state.coordMarker = null; // 再チェックで古いマーカーを消す
   renderCoverageResult(r);
   render();
+  if (cleared > 0) setMessage(`海上の取り残し地理圏 ${cleared} マスを未塗りへ戻しました`);
 }
 
 function renderCoverageResult(r) {
@@ -3037,7 +3635,7 @@ function renderCoverageResult(r) {
   const unpN = r.unpainted.length;
   const parts = [];
   if (unpN > 0) {
-    parts.push(`<div class="cov-warn">◦ 未塗り ${unpN} px(地理圏を塗ってください。デッドとは別)</div>`);
+    parts.push(`<div class="cov-warn cov-clickable" data-coord="unpainted">◦ 未塗り ${unpN} px(地理圏を塗ってください。デッドとは別)｜座標を見る</div>`);
   }
   if (deadN === 0) {
     parts.push(`<div class="cov-ok">✓ デッドなし${unpN ? "(塗り済みの陸は全て動物が出現)" : `(陸 ${r.checked} px すべてに動物が出現)`}</div>`);
@@ -3046,13 +3644,60 @@ function renderCoverageResult(r) {
     const pairs = Object.entries(byPair).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const rows = pairs.map(([k, n]) => `<div class="cov-row"><span>${k}</span><span>${n}</span></div>`).join("");
     parts.push(
-      `<div class="cov-bad">⚠ デッド ${deadN} px(塗り済みだが動物なし)</div>` +
+      `<div class="cov-bad cov-clickable" data-coord="dead">⚠ デッド ${deadN} px(塗り済みだが動物なし)｜座標を見る</div>` +
       `<div class="cov-sub">出現しない (biome×zone):</div>${rows}` +
       (pairs.length < Object.keys(byPair).length ? `<div class="cov-sub">…他 ${Object.keys(byPair).length - pairs.length} 組</div>` : ""),
     );
   }
   el.innerHTML = parts.join("");
   if (els.coverageFixBtn) els.coverageFixBtn.disabled = deadN === 0;
+  if (els.coverageFillBtn) els.coverageFillBtn.disabled = unpN === 0;
+}
+
+// 未塗り陸セルを、最寄りの「その biome を出現させられる zone」で埋める(デッド修正と分離)。
+function fillUnpaintedCoverage() {
+  if (!state.coverage.unpainted.length) return;
+  const { changes, unfixable } = repaintCoverage(
+    state.grid, state.zoneGrid, state.width, state.height, state.coverage.unpainted, COV.zok,
+  );
+  if (changes.length) {
+    pushUndo();
+    for (const [x, y, nz] of changes) state.zoneGrid[y][x] = nz;
+  }
+  const remaining = state.coverage.unpainted.length - changes.length;
+  runCoverageCheck();
+  const unfixN = Object.keys(unfixable).length;
+  const msg = `未塗り ${changes.length} px を近傍zoneで埋めました`
+    + (remaining > 0 ? `／埋められない ${remaining} px(近傍に出現可能zoneなし＝手塗りが必要)` : "")
+    + (unfixN ? ` / 生息域表の穴 ${unfixN} biome: ${Object.keys(unfixable).join(", ")}` : "");
+  setMessage(msg);
+}
+
+// 座標一覧ポップアップ。クリックでその座標へ移動+マーカー表示。
+function showCoordList(kind) {
+  const cells = kind === "dead" ? state.coverage.dead : state.coverage.unpainted;
+  if (!els.coordModal || !cells) return;
+  els.coordModalTitle.textContent =
+    (kind === "dead" ? "デッド" : "未塗り") + ` 座標一覧（${cells.length} px）`;
+  els.coordModalList.innerHTML = cells
+    .map(([x, y]) => `<button type="button" class="coord-chip" data-x="${x}" data-y="${y}">${x}, ${y}</button>`)
+    .join("");
+  els.coordModal.hidden = false;
+}
+
+function hideCoordList() {
+  if (els.coordModal) els.coordModal.hidden = true;
+}
+
+// 指定セルを画面中央へスクロールし、目立つマーカーを置く。
+function focusCell(x, y) {
+  const step = state.zoom;
+  const targetX = CANVAS_INSET + (x + 0.5) * step;
+  const targetY = CANVAS_INSET + (y + 0.5) * step;
+  wrap.scrollLeft = Math.max(0, targetX - wrap.clientWidth / 2);
+  wrap.scrollTop = Math.max(0, targetY - wrap.clientHeight / 2);
+  state.coordMarker = { x, y };
+  renderGuide();
 }
 
 function autoFixCoverage() {
@@ -3087,6 +3732,28 @@ function renderDeadOverlay() {
   for (const [x, y] of cov.unpainted) guideCtx.fillRect(x * step, y * step, step, step);
   guideCtx.fillStyle = "rgba(230, 30, 40, 0.72)"; // デッド=赤
   for (const [x, y] of cov.dead) guideCtx.fillRect(x * step, y * step, step, step);
+  guideCtx.restore();
+}
+
+// 座標一覧から選んだセルの明滅マーカー(周囲と同化しないよう白+マゼンタの十字/枠)。
+function renderCoordMarker() {
+  const m = state.coordMarker;
+  if (!m) return;
+  const step = state.zoom;
+  const cx = (m.x + 0.5) * step;
+  const cy = (m.y + 0.5) * step;
+  guideCtx.save();
+  guideCtx.lineWidth = 2;
+  guideCtx.strokeStyle = "rgba(255, 0, 220, 0.95)";
+  guideCtx.strokeRect(m.x * step + 1, m.y * step + 1, step - 2, step - 2);
+  guideCtx.beginPath();
+  const arm = Math.max(step * 1.5, 14);
+  guideCtx.moveTo(cx - arm, cy); guideCtx.lineTo(cx + arm, cy);
+  guideCtx.moveTo(cx, cy - arm); guideCtx.lineTo(cx, cy + arm);
+  guideCtx.stroke();
+  guideCtx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+  guideCtx.lineWidth = 1;
+  guideCtx.strokeRect(m.x * step + 0.5, m.y * step + 0.5, step - 1, step - 1);
   guideCtx.restore();
 }
 
@@ -3214,12 +3881,14 @@ function applyReplaceRules() {
 }
 
 function fitToView() {
-  const zoom = Math.max(1, Math.floor(Math.min(
+  const raw = Math.min(
     (wrap.clientWidth - 48) / state.width,
     (wrap.clientHeight - 48) / state.height,
-  )));
-  state.zoom = Math.min(32, zoom);
-  els.zoomRange.value = String(state.zoom);
+  );
+  // はみ出さないよう下方向へスナップ(1未満は0.25刻み)
+  const snapped = raw >= 1 ? Math.floor(raw) : Math.floor(raw * 4) / 4;
+  state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, snapped));
+  syncZoomUi();
   resizeCanvases();
 }
 
@@ -3239,10 +3908,38 @@ function clearCurrentMap() {
   state.grid = createGrid(state.width, state.height, "OCN");
   state.zoneGrid = [];
   ensureZoneGrid();
+  state.tierGrid = [];
+  ensureTierGrid();
   state.guidePoints = [];
   clearSelection();
   render();
   setMessage(`${state.width}×${state.height} をクリアしました`);
+}
+
+// レイヤー2(地理圏)の塗りだけを未塗りへ戻す。レイヤー1(バイオーム)は変更しない。
+function clearZoneMap() {
+  ensureZoneGrid();
+  const painted = state.zoneGrid.reduce(
+    (sum, row) => sum + row.reduce((n, code) => n + (code !== ZONE_UNPAINTED ? 1 : 0), 0),
+    0,
+  );
+  if (painted === 0) {
+    setMessage("レイヤー2はすでに未塗りです");
+    return;
+  }
+  const ok = window.confirm(
+    `レイヤー2(地理圏)の塗り ${painted} マスをすべて未塗りに戻します。\nレイヤー1(バイオーム)は変更しません。この操作はアンドゥで戻せます。よろしいですか？`,
+  );
+  if (!ok) return;
+  // レイヤー2のみの変更なので zone レイヤーのスナップショットを積む
+  state.undoStack.push({ layer: "zone", snapshot: zoneSnapshotString() });
+  if (state.undoStack.length > 80) state.undoStack.shift();
+  state.redoStack.length = 0;
+  state.zoneGrid = createGrid(state.width, state.height, ZONE_UNPAINTED);
+  invalidateCoverageIfShown();
+  render();
+  setMessage(`レイヤー2の塗り ${painted} マスをクリアしました`);
+  flushAutosave();
 }
 
 function importJson(text, scaleMode = els.importScale.value, title = "JSONマップ") {
@@ -3373,15 +4070,20 @@ function exportJson() {
   sanitizeStateGrid();
   const legend = {};
   for (const biome of BIOMES) {
+    const terrainProfile = terrainProfileForBiome(biome);
     legend[biome.code] = {
       name: biome.name,
       jp: biome.jp,
       color: biome.color,
       category: biome.category,
       elevation: biome.elevation,
+      ...terrainProfile,
       temp: biome.temp,
       humidity: biome.humidity,
       relief: biome.relief,
+      ...(Array.isArray(biome.inherit) ? { inherit: biome.inherit } : {}),
+      ...(biome.elevationMode ? { elevation_mode: biome.elevationMode } : {}),
+      ...(Number.isFinite(biome.prominence) ? { prominence: biome.prominence } : {}),
     };
   }
   const data = {
@@ -3440,7 +4142,7 @@ function exportZoneJson() {
   let unpainted = 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (isOceanDeepBiome(biomeByCode.get(state.grid[y][x]))) continue; // 海は塗らなくてよい
+      if (isZoneWaterCode(state.grid[y][x])) continue; // 海は塗らなくてよい(棚氷ISHなど陸は要塗り)
       if (!zoneByCode.has(state.zoneGrid[y][x])) unpainted++;
     }
   }
@@ -3476,6 +4178,62 @@ function exportZoneJson() {
   setMessage("zone_map.json を出力しました。");
 }
 
+// ---- レイヤー3(区画ティア)の入出力。docs/parcel-tier-layer-spec.md §6 ----
+function exportTierJson() {
+  ensureTierGrid();
+  const w = state.width;
+  const h = state.height;
+  const legend = {};
+  for (const tier of PARCEL_TIERS) {
+    legend[tier.code] = { jp: tier.jp, color: tier.color };
+  }
+  const data = {
+    width: w,
+    height: h,
+    ...(w === h ? { size: w } : {}),
+    scheme: TIER_SCHEME,
+    layer: "parcel_tier",
+    source: "Blockland Map Maker",
+    px_means: "1px = 1 region",
+    region_blocks: 64,
+    note: "大都市中心部の大区画帯。実際の区画割りは blockland/tools/gen_parcels.py が生成する",
+    legend,
+    rows: state.tierGrid.map((row) => row.join("")),
+  };
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
+  downloadUrl(URL.createObjectURL(blob), `parcel_tier_map_${w}x${h}.json`, true);
+  const painted = state.tierGrid.reduce(
+    (sum, row) => sum + row.reduce((n, code) => n + (code !== TIER_UNPAINTED ? 1 : 0), 0),
+    0,
+  );
+  setMessage(`parcel_tier_map.json を出力しました(塗り ${painted} マス)。`);
+}
+
+function importTierJson(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    setMessage("区画ティアJSONの解析に失敗しました。");
+    return;
+  }
+  const rows = data.rows;
+  if (!Array.isArray(rows) || rows.length !== state.height || (rows[0]?.length ?? 0) !== state.width * 3) {
+    setMessage("区画ティアJSONの寸法が現在のマップと一致しません。先にバイオームマップを合わせてください。");
+    return;
+  }
+  ensureTierGrid();
+  for (let y = 0; y < state.height; y++) {
+    const row = rows[y];
+    for (let x = 0; x < state.width; x++) {
+      const code = row.slice(x * 3, x * 3 + 3);
+      state.tierGrid[y][x] = tierByCode.has(code) ? code : TIER_UNPAINTED;
+    }
+  }
+  setActiveLayer("tier");
+  setMessage("区画ティアレイヤーを読み込みました。");
+}
+
 function importZoneJson(text) {
   let data;
   try {
@@ -3493,8 +4251,8 @@ function importZoneJson(text) {
   for (let y = 0; y < state.height; y++) {
     const row = rows[y];
     for (let x = 0; x < state.width; x++) {
-      if (isOceanDeepBiome(biomeByCode.get(state.grid[y][x]))) {
-        state.zoneGrid[y][x] = ZONE_UNPAINTED; // 海は未塗り扱い(出力時にBFSで再割当)
+      if (isZoneWaterCode(state.grid[y][x])) {
+        state.zoneGrid[y][x] = ZONE_UNPAINTED; // 海は未塗り扱い(出力時にBFSで再割当)。棚氷ISHなど陸は保持
         continue;
       }
       const code = row.slice(x * 3, x * 3 + 3);
@@ -3607,6 +4365,7 @@ async function restoreBlmapHandle() {
 function buildMapSetPayload() {
   sanitizeStateGrid();
   ensureZoneGrid();
+  ensureTierGrid();
   return {
     format: "blockland-map-set",
     version: 1,
@@ -3615,6 +4374,7 @@ function buildMapSetPayload() {
     ...(state.width === state.height ? { size: state.width } : {}),
     biome: { scheme: "geo-v1", rows: state.grid.map((row) => row.join("")) },
     zone: { scheme: "zone-map-v1", rows: state.zoneGrid.map((row) => row.join("")) },
+    tier: { scheme: TIER_SCHEME, rows: state.tierGrid.map((row) => row.join("")) },
   };
 }
 
@@ -3708,6 +4468,7 @@ function importMapSet(text, title = "プロジェクト") {
   }
   const brows = data.biome?.rows;
   const zrows = data.zone?.rows;
+  const trows = data.tier?.rows; // レイヤー3は任意(旧 .blmap は持たない)
   if (!Array.isArray(brows) || brows.length === 0) {
     setMessage(".blmap にバイオームデータがありません。");
     return false;
@@ -3732,6 +4493,19 @@ function importMapSet(text, title = "プロジェクト") {
       for (let x = 0; x < state.width; x++) {
         const code = row.slice(x * 3, x * 3 + 3);
         if (zoneByCode.has(code)) state.zoneGrid[y][x] = code;
+      }
+    }
+  }
+  // tier をレイヤー3へ(無ければ全面未塗りのまま = 旧 .blmap との後方互換)
+  state.tierGrid = [];
+  ensureTierGrid();
+  if (Array.isArray(trows)) {
+    for (let y = 0; y < state.height; y++) {
+      const row = trows[y];
+      if (typeof row !== "string") continue;
+      for (let x = 0; x < state.width; x++) {
+        const code = row.slice(x * 3, x * 3 + 3);
+        if (tierByCode.has(code)) state.tierGrid[y][x] = code;
       }
     }
   }
@@ -3848,12 +4622,33 @@ function bindEvents() {
   document.getElementById("exportJsonBtn").addEventListener("click", exportJson);
   if (els.layerBiomeBtn) els.layerBiomeBtn.addEventListener("click", () => setActiveLayer("biome"));
   if (els.layerZoneBtn) els.layerZoneBtn.addEventListener("click", () => setActiveLayer("zone"));
+  if (els.layerTierBtn) els.layerTierBtn.addEventListener("click", () => setActiveLayer("tier"));
   if (els.zoneTransToggle) els.zoneTransToggle.addEventListener("change", (e) => { state.zoneTransparent = e.target.checked; render(); });
   if (els.zoneBiomeFilter) els.zoneBiomeFilter.addEventListener("change", (e) => { state.zoneBiomeFilter = e.target.value; });
   if (els.exportZoneJsonBtn) els.exportZoneJsonBtn.addEventListener("click", exportZoneJson);
+  if (els.exportTierJsonBtn) els.exportTierJsonBtn.addEventListener("click", exportTierJson);
   if (els.coverageCheckBtn) els.coverageCheckBtn.addEventListener("click", runCoverageCheck);
   if (els.coverageFixBtn) els.coverageFixBtn.addEventListener("click", autoFixCoverage);
+  if (els.coverageFillBtn) els.coverageFillBtn.addEventListener("click", fillUnpaintedCoverage);
   if (els.coverageShowToggle) els.coverageShowToggle.addEventListener("change", (e) => toggleDeadOverlay(e.target.checked));
+  if (els.coverageResult) {
+    els.coverageResult.addEventListener("click", (event) => {
+      const line = event.target.closest(".cov-clickable");
+      if (line?.dataset.coord) showCoordList(line.dataset.coord);
+    });
+  }
+  if (els.coordModalList) {
+    els.coordModalList.addEventListener("click", (event) => {
+      const chip = event.target.closest(".coord-chip");
+      if (chip) focusCell(Number(chip.dataset.x), Number(chip.dataset.y));
+    });
+  }
+  if (els.coordModalClose) els.coordModalClose.addEventListener("click", hideCoordList);
+  if (els.coordModal) {
+    els.coordModal.addEventListener("click", (event) => {
+      if (event.target === els.coordModal) hideCoordList(); // 背景クリックで閉じる
+    });
+  }
   if (els.importZoneInput) {
     els.importZoneInput.addEventListener("change", async (event) => {
       const file = event.target.files[0];
@@ -3862,6 +4657,18 @@ function bindEvents() {
         importZoneJson(await file.text());
       } catch (error) {
         setMessage(error.message || "地理圏JSONの読込に失敗しました");
+      }
+      event.target.value = "";
+    });
+  }
+  if (els.importTierInput) {
+    els.importTierInput.addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        importTierJson(await file.text());
+      } catch (error) {
+        setMessage(error.message || "区画ティアJSONの読込に失敗しました");
       }
       event.target.value = "";
     });
@@ -3899,9 +4706,14 @@ function bindEvents() {
     });
   }
   document.getElementById("clearMapBtn").addEventListener("click", clearCurrentMap);
+  document.getElementById("clearZoneMapBtn").addEventListener("click", clearZoneMap);
   document.getElementById("applyCanvasSizeBtn").addEventListener("click", () => {
     applyCanvasSize(els.canvasWidthInput.value, els.canvasHeightInput.value);
   });
+  document.querySelectorAll('input[name="canvasSizeMode"]').forEach((input) => {
+    input.addEventListener("change", syncCanvasAnchorUi);
+  });
+  syncCanvasAnchorUi();
   const applySizeOnEnter = (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -3927,7 +4739,15 @@ function bindEvents() {
       state.optionKeyHeld = true;
       syncCanvasCursor();
     }
+    // スケール中の Shift 押下は即座に縦横比固定を反映する
+    if (event.key === "Shift" && state.isDrawing && state.selectInteraction?.type === "scale") {
+      updateScaleInteractionFromPointer(true);
+    }
     if (event.key === "Escape") {
+      if (els.coordModal && !els.coordModal.hidden) {
+        hideCoordList();
+        return;
+      }
       if (state.pendingCrop || state.cropInteraction) {
         cancelPendingCrop();
         return;
@@ -3966,6 +4786,9 @@ function bindEvents() {
       state.optionKeyHeld = false;
       syncCanvasCursor();
     }
+    if (event.key === "Shift" && state.isDrawing && state.selectInteraction?.type === "scale") {
+      updateScaleInteractionFromPointer(false);
+    }
   });
   window.addEventListener("blur", () => {
     state.optionKeyHeld = false;
@@ -3981,12 +4804,13 @@ function bindEvents() {
     render();
   });
   document.getElementById("clearMaskBtn").addEventListener("click", () => {
-    state.mask.clear();
+    activeMaskSet().clear();
     syncPaletteState();
     scheduleAutosave();
   });
   document.getElementById("maskAllBtn").addEventListener("click", () => {
-    for (const biome of BIOMES) state.mask.add(biome.code);
+    if (isOverlayLayer()) for (const item of activePalette()) activeMaskSet().add(item.code);
+    else for (const biome of BIOMES) state.mask.add(biome.code);
     syncPaletteState();
     scheduleAutosave();
   });
@@ -4022,7 +4846,8 @@ function bindEvents() {
   });
   els.zoomRange.addEventListener("input", () => {
     const wrapRect = wrap.getBoundingClientRect();
-    applyZoom(Number(els.zoomRange.value), wrapRect.left + wrap.clientWidth / 2, wrapRect.top + wrap.clientHeight / 2);
+    const level = ZOOM_LEVELS[Number(els.zoomRange.value)] ?? 4;
+    applyZoom(level, wrapRect.left + wrap.clientWidth / 2, wrapRect.top + wrap.clientHeight / 2);
     render();
   });
   els.showGridToggle.addEventListener("change", () => {
@@ -4062,6 +4887,14 @@ function bindEvents() {
     }
     if (state.tool === "fill") {
       floodFill(point.x, point.y);
+      return;
+    }
+    if (isOverlayLayer() && state.tool === "zone-magic-erase") {
+      if (activeGrid()[point.y]?.[point.x] !== activeUnpaintedCode() && canPaint(point.x, point.y)) {
+        pushUndo();
+        magicEraseZone(point.x, point.y);
+      }
+      state.isDrawing = false;
       return;
     }
     if (state.tool === "guide") {
@@ -4109,11 +4942,17 @@ function bindEvents() {
       }
       if (state.selection && (handle?.type === "scale-corner" || handle?.type === "scale-edge")) {
         const bounds = selectionBounds(working.cells);
+        // 直前も同じ選択に対するスケールなら、元エントリと累積変換を引き継いで
+        // 縮小→拡大でも原データから生成する（再サンプリングによる浸食を防ぐ）
+        const prior = state.pendingSelectionEdit?.scaleTransform;
         state.selectInteraction = {
           type: "scale",
           mode: handle.type,
           handle: handle.id,
-          baseEntries: working.entries.map((entry) => ({ ...entry })),
+          sourceEntries: (prior ? prior.sourceEntries : working.entries).map((entry) => ({ ...entry })),
+          baseTransform: prior
+            ? { sx: prior.sx, sy: prior.sy, tx: prior.tx, ty: prior.ty }
+            : { sx: 1, sy: 1, tx: 0, ty: 0 },
           baseBounds: bounds,
           scale: { anchorX: bounds.cx, anchorY: bounds.cy, scaleX: 1, scaleY: 1 },
         };
@@ -4141,7 +4980,8 @@ function bindEvents() {
       return;
     }
     pushUndo();
-    paintCell(point.x, point.y);
+    if (isOverlayLayer() && state.tool === "zone-erase") eraseZoneBrush(point.x, point.y);
+    else paintCell(point.x, point.y);
   });
 
   canvas.addEventListener("pointermove", (event) => {
@@ -4196,17 +5036,12 @@ function bindEvents() {
       return;
     }
     if (state.tool === "select" && state.selectInteraction?.type === "scale") {
-      const { mode, handle, baseBounds } = state.selectInteraction;
-      const pointF = state.lastCanvasPointFloat;
-      state.selectInteraction.scale =
-        mode === "scale-corner"
-          ? computeScaleFromCorner(baseBounds, handle, pointF)
-          : computeScaleFromEdge(baseBounds, handle, pointF);
-      renderGuide();
+      updateScaleInteractionFromPointer(event.shiftKey);
       return;
     }
-    if (state.tool !== "paint") return;
-    linePaint(state.lastCell, point);
+    if (isOverlayLayer() && state.tool === "zone-erase") lineEraseZone(state.lastCell, point);
+    else if (state.tool === "paint") linePaint(state.lastCell, point);
+    else return;
     state.lastCell = point;
   });
 
@@ -4307,6 +5142,7 @@ async function init() {
     state.grid = createGrid(state.width, state.height, "OCN");
   }
   ensureZoneGrid();
+  ensureTierGrid();
   if (!documents.size) {
     const id = nextDocumentId();
     documents.set(id, {
@@ -4338,12 +5174,16 @@ async function init() {
       ready: true,
       getCell: (x, y) => state.grid[y]?.[x] ?? null,
       getZoneCell: (x, y) => state.zoneGrid[y]?.[x] ?? null,
+      getTierCell: (x, y) => state.tierGrid[y]?.[x] ?? null,
+      mapSetJson: () => JSON.stringify(buildMapSetPayload()),
+      loadMapSetJson: (text) => importMapSet(text, "test.blmap"),
       getLayer: () => state.activeLayer,
       setGrids: (brows, zrows) => {
         state.height = brows.length;
         state.width = brows[0].length / 3;
         state.grid = brows.map((r) => { const c = []; for (let i = 0; i < r.length; i += 3) c.push(r.slice(i, i + 3)); return c; });
         state.zoneGrid = zrows.map((r) => { const c = []; for (let i = 0; i < r.length; i += 3) c.push(r.slice(i, i + 3)); return c; });
+        ensureTierGrid();
         setActiveLayer("zone");
         resizeCanvases();
         render();
@@ -4354,8 +5194,8 @@ async function init() {
       getBrushSize: () => state.brushSize,
       getZoom: () => state.zoom,
       setZoom: (zoom) => {
-        state.zoom = Math.min(32, Math.max(1, Math.round(Number(zoom))));
-        els.zoomRange.value = String(state.zoom);
+        state.zoom = normalizeZoom(zoom);
+        syncZoomUi();
         resizeCanvases(false);
         render();
       },
@@ -4364,6 +5204,7 @@ async function init() {
         state.width = rows[0].length / 3;
         state.grid = rows.map((row) => chunkString(row, 3));
         state.zoneGrid = createGrid(state.width, state.height, ZONE_UNPAINTED);
+        state.tierGrid = createGrid(state.width, state.height, TIER_UNPAINTED);
         state.activeLayer = "biome";
         state.selection = null;
         state.pendingSelectionEdit = null;

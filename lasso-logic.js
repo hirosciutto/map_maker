@@ -258,7 +258,7 @@ export function cornerPoint(bounds, id) {
   }
 }
 
-export function computeScaleFromCorner(bounds, cornerId, pointer) {
+export function computeScaleFromCorner(bounds, cornerId, pointer, uniform = false) {
   const w = bounds.x1 - bounds.x0 + 1;
   const h = bounds.y1 - bounds.y0 + 1;
   const anchor = cornerPoint(bounds, OPPOSITE_CORNER[cornerId]);
@@ -269,42 +269,54 @@ export function computeScaleFromCorner(bounds, cornerId, pointer) {
   let scaleY = origDy === 0 ? 1 : (pointer.y - anchor.y) / origDy;
   scaleX = Math.max(1 / w, scaleX);
   scaleY = Math.max(1 / h, scaleY);
+  if (uniform) {
+    // Shift: 変化量の大きい軸に合わせて縦横比を維持する
+    const s = Math.abs(scaleX - 1) >= Math.abs(scaleY - 1) ? scaleX : scaleY;
+    scaleX = scaleY = Math.max(1 / w, 1 / h, s);
+  }
   return { anchorX: anchor.x, anchorY: anchor.y, scaleX, scaleY };
 }
 
-export function computeScaleFromEdge(bounds, edgeId, pointer) {
+export function computeScaleFromEdge(bounds, edgeId, pointer, uniform = false) {
   const w = bounds.x1 - bounds.x0 + 1;
   const h = bounds.y1 - bounds.y0 + 1;
+  let result;
   if (edgeId === "r") {
-    return {
+    result = {
       anchorX: bounds.x0,
       anchorY: bounds.cy,
       scaleX: Math.max(1 / w, (pointer.x - bounds.x0) / w),
       scaleY: 1,
     };
-  }
-  if (edgeId === "l") {
-    return {
+  } else if (edgeId === "l") {
+    result = {
       anchorX: bounds.x1 + 1,
       anchorY: bounds.cy,
       scaleX: Math.max(1 / w, (bounds.x1 + 1 - pointer.x) / w),
       scaleY: 1,
     };
-  }
-  if (edgeId === "b") {
-    return {
+  } else if (edgeId === "b") {
+    result = {
       anchorX: bounds.cx,
       anchorY: bounds.y0,
       scaleX: 1,
       scaleY: Math.max(1 / h, (pointer.y - bounds.y0) / h),
     };
+  } else {
+    result = {
+      anchorX: bounds.cx,
+      anchorY: bounds.y1 + 1,
+      scaleX: 1,
+      scaleY: Math.max(1 / h, (bounds.y1 + 1 - pointer.y) / h),
+    };
   }
-  return {
-    anchorX: bounds.cx,
-    anchorY: bounds.y1 + 1,
-    scaleX: 1,
-    scaleY: Math.max(1 / h, (bounds.y1 + 1 - pointer.y) / h),
-  };
+  if (uniform) {
+    // Shift: ドラッグ軸の倍率を両軸へ適用(反対軸は中央基準で伸縮)
+    const s = Math.max(1 / w, 1 / h, edgeId === "r" || edgeId === "l" ? result.scaleX : result.scaleY);
+    result.scaleX = s;
+    result.scaleY = s;
+  }
+  return result;
 }
 
 export function scaleCell(x, y, anchorX, anchorY, scaleX, scaleY) {
@@ -323,6 +335,25 @@ export function scaleEntries(entries, anchorX, anchorY, scaleX, scaleY) {
     if (used.has(key)) continue;
     used.add(key);
     result.push({ x: next.x, y: next.y, code: entry.code });
+  }
+  return result;
+}
+
+/**
+ * 各セル中心 (x+0.5) を center 空間の対角アフィン変換 (sx,sy,tx,ty) で写す。
+ * anchor 付きスケールを合成しても情報を失わないよう、常に元エントリから生成する。
+ * cell(x) -> round(sx*(x+0.5)+tx - 0.5)
+ */
+export function transformEntriesAffine(entries, sx, sy, tx, ty) {
+  const used = new Set();
+  const result = [];
+  for (const entry of entries) {
+    const nx = Math.round((entry.x + 0.5) * sx + tx - 0.5);
+    const ny = Math.round((entry.y + 0.5) * sy + ty - 0.5);
+    const key = `${nx},${ny}`;
+    if (used.has(key)) continue;
+    used.add(key);
+    result.push({ x: nx, y: ny, code: entry.code });
   }
   return result;
 }
@@ -356,7 +387,7 @@ export function applySelectionScale(grid, cells, anchorX, anchorY, scaleX, scale
   };
 }
 
-export function resizeGrid(grid, newWidth, newHeight, fillCode = "OCN") {
+export function resizeGrid(grid, newWidth, newHeight, fillCode = "DPO") {
   const oldHeight = grid.length;
   if (!oldHeight) {
     return Array.from({ length: newHeight }, () => Array.from({ length: newWidth }, () => fillCode));
@@ -376,11 +407,30 @@ export function resizeGrid(grid, newWidth, newHeight, fillCode = "OCN") {
   return next;
 }
 
+const CANVAS_ANCHOR_ALIGN = {
+  "top-left": { x: "start", y: "start" },
+  top: { x: "center", y: "start" },
+  "top-right": { x: "end", y: "start" },
+  left: { x: "start", y: "center" },
+  center: { x: "center", y: "center" },
+  right: { x: "end", y: "center" },
+  "bottom-left": { x: "start", y: "end" },
+  bottom: { x: "center", y: "end" },
+  "bottom-right": { x: "end", y: "end" },
+};
+
+function anchorOffset(delta, align) {
+  if (align === "start") return 0;
+  if (align === "end") return delta;
+  return Math.floor(delta / 2);
+}
+
 /**
  * 内容の縮尺は変えず、キャンバス枠だけ変える。
- * 縮小: 中央を残して切り取り / 拡大: 周囲を fillCode（海）で埋める。
+ * anchor は固定する側(9方向)。縮小は anchor 側を残して切り取り /
+ * 拡大は anchor の反対側を fillCode（海）で埋める。
  */
-export function resizeGridCanvas(grid, newWidth, newHeight, fillCode = "OCN") {
+export function resizeGridCanvas(grid, newWidth, newHeight, fillCode = "DPO", anchor = "center") {
   const oldHeight = grid.length;
   if (!oldHeight) {
     return Array.from({ length: newHeight }, () => Array.from({ length: newWidth }, () => fillCode));
@@ -390,8 +440,9 @@ export function resizeGridCanvas(grid, newWidth, newHeight, fillCode = "OCN") {
     return grid.map((row) => row.slice());
   }
 
-  const offsetX = Math.floor((newWidth - oldWidth) / 2);
-  const offsetY = Math.floor((newHeight - oldHeight) / 2);
+  const align = CANVAS_ANCHOR_ALIGN[anchor] ?? CANVAS_ANCHOR_ALIGN.center;
+  const offsetX = anchorOffset(newWidth - oldWidth, align.x);
+  const offsetY = anchorOffset(newHeight - oldHeight, align.y);
   const next = Array.from({ length: newHeight }, () => Array.from({ length: newWidth }, () => fillCode));
 
   for (let y = 0; y < newHeight; y++) {
@@ -426,7 +477,7 @@ export function cropGridToRect(grid, rect) {
 }
 
 /** @deprecated Prefer resizeGrid */
-export function resizeGridWidth(grid, newWidth, fillCode = "OCN") {
+export function resizeGridWidth(grid, newWidth, fillCode = "DPO") {
   const height = grid.length;
   if (!height) return [];
   return resizeGrid(grid, newWidth, height, fillCode);
@@ -446,9 +497,9 @@ export function getDominantNeighborCode(grid, x, y, size, excludeKeys = new Set(
     const code = grid[ny][nx];
     counts.set(code, (counts.get(code) || 0) + 1);
   }
-  if (!counts.size) return "OCN";
+  if (!counts.size) return "DPO";
 
-  let bestCode = "OCN";
+  let bestCode = "DPO";
   let bestCount = -1;
   for (const [code, count] of counts) {
     const prefer =
@@ -463,17 +514,18 @@ export function getDominantNeighborCode(grid, x, y, size, excludeKeys = new Set(
 }
 
 function isOceanCode(code) {
-  return code === "OCN" || code === "O";
+  return code === "OCN" || code === "O" || code === "DPO";
 }
 
 export function fillGridGapsAroundCells(grid, selectionCells, size, canPaint) {
   const { width, height } = resolveDims(size);
   const occupied = new Set(selectionCells.keys());
   const bounds = selectionBounds(selectionCells);
-  if (!bounds) return { grid, filled: 0 };
+  if (!bounds) return { grid, filled: 0, filledKeys: [] };
 
   const next = grid.map((row) => row.slice());
   let filled = 0;
+  const filledKeys = [];
   let changed = true;
 
   while (changed) {
@@ -496,13 +548,14 @@ export function fillGridGapsAroundCells(grid, selectionCells, size, canPaint) {
         const code = getDominantNeighborCode(next, x, y, size);
         next[y][x] = code;
         occupied.add(key);
+        filledKeys.push(key);
         filled++;
         changed = true;
       }
     }
   }
 
-  return { grid: next, filled };
+  return { grid: next, filled, filledKeys };
 }
 
 export function fillClearedSourcesWithNeighbors(grid, clearedKeys, selectionKeys, size) {
@@ -560,7 +613,7 @@ export function applySelectionPlacements(grid, placements, size, canPaint) {
   }
 
   for (const placement of valid) {
-    nextGrid[placement.fromY][placement.fromX] = "OCN";
+    nextGrid[placement.fromY][placement.fromX] = "DPO";
   }
   for (const placement of valid) {
     nextGrid[placement.toY][placement.toX] = placement.code;
@@ -610,7 +663,9 @@ export function applySelectionRotate(grid, cells, cx, cy, angleRad, size, canPai
 }
 
 /** Replace selection content with a preview map (for confirm-after-edit flows). */
-export function applySelectionContentReplace(grid, sourceCells, targetCells, size, canPaint) {
+export function applySelectionContentReplace(grid, sourceCells, targetCells, size, canPaint, options = {}) {
+  const clearCode = options.clearCode ?? "DPO";
+  const fillCleared = options.fillCleared ?? true;
   const { width, height } = resolveDims(size);
   const nextGrid = grid.map((row) => row.slice());
   const targetKeys = new Set(targetCells.keys());
@@ -620,7 +675,7 @@ export function applySelectionContentReplace(grid, sourceCells, targetCells, siz
     const [x, y] = key.split(",").map(Number);
     if (!canPaint(x, y)) continue;
     if (!targetKeys.has(key)) {
-      nextGrid[y][x] = "OCN";
+      nextGrid[y][x] = clearCode;
       clearedKeys.push(key);
     }
   }
@@ -640,12 +695,9 @@ export function applySelectionContentReplace(grid, sourceCells, targetCells, siz
     nextCells.set(key, code);
   }
 
-  const sourceFill = fillClearedSourcesWithNeighbors(
-    nextGrid,
-    clearedKeys,
-    new Set(nextCells.keys()),
-    size,
-  );
+  const sourceFill = fillCleared
+    ? fillClearedSourcesWithNeighbors(nextGrid, clearedKeys, new Set(nextCells.keys()), size)
+    : { grid: nextGrid, filled: 0 };
   const gaps = fillGridGapsAroundCells(sourceFill.grid, nextCells, size, canPaint);
   return {
     grid: gaps.grid,
@@ -654,6 +706,7 @@ export function applySelectionContentReplace(grid, sourceCells, targetCells, siz
     stayed,
     sourceFilled: sourceFill.filled,
     gapFilled: gaps.filled,
+    gapFilledKeys: gaps.filledKeys ?? [],
   };
 }
 

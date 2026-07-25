@@ -18,10 +18,12 @@
 
 ## 1. 憲法（設計原則）
 
+> **移行状態（2026-07-24）**: パレットとJSON契約は、内陸水面 `LAK`（湖）/`SLK`（塩湖）を加えた67種。世界地図では特殊用途の`TWN`/`MDW`を除く65種を使用する。グリーンランドの氷系分類はGEBCO 2026の氷面標高・氷床下標高を同一セルで照合し、実測値から`ISH`/`ICE`/`IFD`/`BIC`/`GLC`/`BMI`/`IDM`/`HGL`へ分類する。その他の地域は現行配置を維持し、専用地下地形データへの段階的移行対象とする。
+
 このプロジェクトのすべての判断は次の原則に従う。
 
 - **原則1: バイオーム＝地形階層（landform）× 気候被覆（climate cover）。**
-  1つのバイオームは「どの高さにあるか（地形）」と「何で覆われているか（植生・気候）」の**両方**を同時に確定させる。塗った瞬間に標高・植生・気温・湿度が一意に決まる。
+  1つのバイオームは「どの高さにあるか（地形）」と「何で覆われているか（植生・気候）」の**両方**を同時に確定させる。塗った瞬間に標高・植生・気温・湿度が一意に決まる。氷系ではさらに、氷面標高・氷床下岩盤標高・氷厚・接地状態まで同じコードから一意に決まる。
 
 - **原則2: 標高はメートル実値のアンカーで持つ。**
   各バイオームは実在地域の実測値に紐づいた `elevation`（代表標高, m）を持つ。海面=0。3D 生成器はこのアンカーを目標高度として地形を隆起させる。
@@ -80,7 +82,7 @@
 - 中緯度: 約 2700〜3500 m（アルプス約2700m）
 - 極: 0 m（グリーンランド・南極の氷床は海面高度）
 
-したがって「氷」は単一バイオームにできない。少なくとも次の 3 つを持つ（原則6）。
+したがって「氷」は単一バイオームにできない。雪・氷の表面高度だけでなく、氷床下地形と氷厚も区別する（原則1・6）。
 
 - **氷床（ice_sheet, T3級 低標高）**: グリーンランド・南極・北極 → 低い、平ら。
 - **山岳氷河（glacier, T5級）**: アルプス・ロッキー・パタゴニア → 中標高。
@@ -94,6 +96,23 @@
 height(cell) = elevation(biome)
              + relief_noise() × relief_amplitude(biome.relief)
 ```
+
+非氷系では `surface_elevation = bed_elevation = elevation`, `ice_thickness = 0`, `ice_grounding = none` とする。氷系は表面と地下を別々に生成する。
+
+```text
+bed_height = bed_elevation + bed_noise × relief_amplitude(bed_relief)
+ice_surface = surface_elevation + surface_noise × relief_amplitude(surface_relief)
+
+grounded: ice_base = bed_height
+          ice_thickness ≒ ice_surface - ice_base
+
+floating: ice_base = ice_surface - ice_thickness
+          bed_height < ice_base とし、両者の間を海水で満たす
+```
+
+- 接地氷では `surface_elevation = bed_elevation + ice_thickness` を代表アンカーの原則とする。
+- 浮遊棚氷では海底は氷厚と独立する。氷底と海底の間を岩盤で埋めてはならない。
+- `elevation` は後方互換の表面標高エイリアスとして残し、3D生成器は新規フィールドを優先する。
 
 - 隣接ティア間の `elevation` 差が**自動的に斜面**を作る（低地100m と 山地2200m が隣接すれば、その間に山の斜面ができる）。
 - 近傍平滑化で崖と斜面を自然に補間する。
@@ -137,7 +156,7 @@ height(cell) = elevation(biome)
 
 ### 中程度の穴
 
-5. **地中海性低木（シュラブランド）がない。** 南欧・カリフォルニア・中央チリ・ケープ・南西豪州。面積的に大きな被覆。
+5. **硬葉低木地（シュラブランド）がない。** 南欧・カリフォルニア・中央チリ・ケープ・南西豪州。面積的に大きな被覆。
 6. **マングローブ・熱帯海岸がない。** 東南アジア・アマゾン河口・スンダルバンス。温帯の `beach` とは別物。
 7. **熱帯季節林（モンスーン林）が弱い。** インド・インドシナ・セラード。`savanna` は草原であって疎林・季節林を代替しきれない。
 8. **雲霧林（クラウドフォレスト）がない。** アンデス東斜面ユンガス・熱帯山地林。
@@ -173,7 +192,7 @@ height(cell) = elevation(biome)
 | `CDS` | cold_desert | 寒冷砂漠 | 1000 | cold | dry | rolling | ゴビ砂漠 |
 | `STP` | steppe | 温帯ステップ | 400 | temperate | dry | flat | ユーラシア草原・プレーリー・パンパ |
 | `HST` | highland_steppe | 高原ステップ | 1300 | cold | dry | rolling | モンゴル草原1200-1500 |
-| `SHR` | shrubland | 地中海性低木 | 300 | temperate | dry | rolling | 南欧・カリフォルニア・ケープ |
+| `SHR` | shrubland | 硬葉低木地 | 300 | temperate | dry | rolling | 南欧・カリフォルニア・ケープ |
 | `DRF` | dry_forest | 熱帯季節林 | 300 | hot | mid | rolling | インド・インドシナ・セラード |
 | `THN` | thorn_scrub | 半乾燥低木 | 400 | hot | dry | flat | サヘル・カアチンガ |
 | `CLF` | cloud_forest | 雲霧林 | 2000 | hot | wet | rugged | アンデス・ユンガス・熱帯山地 |
@@ -183,8 +202,14 @@ height(cell) = elevation(biome)
 
 | code | name | jp | elevation | temp | humidity | relief | 実在アンカー |
 |:---:|---|---|---:|---|---|---|---|
-| `ICE` | ice_sheet | 氷床 | 500 | cold | wet | flat | グリーンランド・南極沿岸 |
+| `ISH` | ice_shelf | 棚氷 | 50 | cold | wet | flat | ロス棚氷・ロンネ棚氷。海洋ファミリーに属し海域だけへ配置 |
+| `ICE` | ice_sheet | 低地氷床 | 500 | cold | wet | flat | グリーンランド・南極沿岸の低地岩盤 |
+| `IFD` | icefield | 高原氷原 | 1200 | cold | wet | rolling | 高原・緩斜面上の接地氷原 |
+| `BIC` | basin_ice_sheet | 海面下盆地氷床 | 1800 | cold | wet | flat | 西南極・グリーンランド中央部の海面下盆地 |
+| `GLC` | glacier | 山岳氷河 | 2000 | cold | wet | rugged | アルプス・ロッキー・パタゴニアの谷氷河 |
+| `BMI` | buried_mountain_ice | 埋没山地氷床 | 2500 | cold | wet | rolling | 東南極など氷床下山地を覆う滑らかな氷面 |
 | `IDM` | ice_dome | 氷冠高原 | 3500 | cold | wet | flat | 南極内陸ドームA4093・グリーンランド内陸 |
+| `HGL` | high_glacier | 高地氷河 | 4500 | cold | wet | rugged | ヒマラヤ・カラコルム等の高標高氷河 |
 | `PLR` | polar_desert | 極地砂漠 | 100 | cold | dry | flat | 高緯度北極の裸地 |
 | `SHF` | shelf_sea | 浅海（大陸棚） | −100 | temperate | wet | flat | 大陸棚 |
 | `DPO` | deep_ocean | 深海 | −4000 | cold | wet | rolling | 深海平原 |
@@ -394,6 +419,12 @@ height(cell) = elevation(biome)
     "name": "himalaya", "jp": "極高山（ヒマラヤ）", "color": "#ffffff",
     "category": "alpine",
     "elevation": 8500,        // 目標高度 m
+    "surface_elevation": 8500,
+    "bed_elevation": 8500,
+    "ice_thickness": 0,
+    "surface_relief": "peak",
+    "bed_relief": "peak",
+    "ice_grounding": "none", // none | grounded | floating
     "temp": "cold",           // cold | temperate | hot
     "humidity": "dry",        // dry | mid | wet
     "relief": "peak"          // flat | rolling | rugged | peak（起伏の振幅）
@@ -401,22 +432,40 @@ height(cell) = elevation(biome)
 }
 ```
 
-これにより、JSON 単体で（このツールを知らなくても）3D 生成器が高さ・起伏・植生材質を決定できる。
+これにより、JSON 単体で（このツールを知らなくても）3D 生成器が表面・地下岩盤・氷厚・起伏・植生材質を決定できる。非氷系にも同じフィールドを必ず出力し、`surface_elevation = bed_elevation = elevation`, `ice_thickness = 0`, `ice_grounding = none` とする。文脈継承型は任意の`inherit`、相対標高型`VOL`は`elevation_mode:"relative"`と`prominence`を追加し、共通標高フィールドは旧リーダー用フォールバックとして保持する。
 
-### 7.2.1 3D生成器向けルール: 浜 (`BCH`) の植生継承
+### 7.2.1 氷系8種の地下・氷厚契約
+
+`PLR`/`SNW`/`TND` は氷床ではなく、地衣類・コケ・草本・矮性低木または積雪下植生が成立し得るため、緑寄りの `polar_vegetated`（極地植生・積雪地）配色ファミリーへ分離する。恒久氷を持つ下表8種だけを無植生の氷系として扱う。
+
+| code | surface m | bed m | ice m | surface relief | bed relief | grounding |
+|:---:|---:|---:|---:|---|---|---|
+| `ISH` | 50 | −600 | 450 | flat | rolling | floating |
+| `ICE` | 500 | 0 | 500 | flat | flat | grounded |
+| `IFD` | 1200 | 500 | 700 | rolling | rolling | grounded |
+| `BIC` | 1800 | −700 | 2500 | flat | rolling | grounded |
+| `GLC` | 2000 | 1200 | 800 | rugged | rugged | grounded |
+| `BMI` | 2500 | 500 | 2000 | rolling | rugged | grounded |
+| `IDM` | 3500 | 500 | 3000 | flat | rolling | grounded |
+| `HGL` | 4500 | 3800 | 700 | rugged | rugged | grounded |
+
+これらは1セル内の代表アンカーであり、フィールド生成時には各 relief と境界ブレンドから連続値へ展開する。実世界地図への配置は、氷面DEMだけでなく氷床下岩盤DEMと氷厚データを照合して決める。
+
+### 7.2.2a 3D生成器向けルール: 浜 (`BCH`) の3帯生成
 
 > これは map_maker（本ツール）自体の仕様ではなく、**3D生成器が実装すべきルール**の申し送り。map_maker側のデータ・塗り分けは変更しない。
 
-`BCH`(浜) は「陸と水の境界線」を表す帯であり、実際の地理では浜そのものが植生を持つのではなく、**背後の陸地の植生がそのまま渚際まで続いている**（熱帯の浜の背後は `rainforest`/`mangrove`、温帯の浜の背後は `plains`/`forest`、寒冷海岸の浜の背後は `tundra`/`ice_sheet`、というように浜の見た目は隣接陸バイオームに依存する）。
+`BCH`(浜) は「陸と水の境界線」を内包する海岸遷移リージョンである。マクロマップの1セルは維持したまま、3D生成時に海岸法線方向へ**海側1/3・浜1/3・陸側1/3**の3帯に展開する。この比率は実フィールド確認後に設定値で調整する初期値である。
 
-3D生成器は `BCH` セルを描画する際、次の規則で植生材質を決定する:
+3D生成器は `BCH` セルを描画する際、次の規則を使う:
 
-- **`BCH` に隣接する陸側（`coastal`/`OCN` 以外）のバイオームを1つ特定**し、その `category`（および `temp`/`humidity`）由来の植生材質を `BCH` セルにも適用する。渚のごく縁（数セル分）は砂地のまま残し、内陸側だけ植生を継承してよい。
-- 複数の陸バイオームに隣接する場合は、**最も長く接している陸バイオーム**を採用する。
+- 64ブロック幅の直線海岸では端数を浜へ寄せ、海側21・浜22・陸側21ブロック相当とする。固定X/Z分割ではなく、海洋境界と陸境界への距離場で斜岸・湾・岬に沿わせる。
+- 海側帯は隣接海洋の海底から海岸線の標高0mへ浅くなり、中央帯は汀線0mから陸側へ緩やかに高くなる砂・礫浜、陸側帯は隣接陸バイオームの**植生・地表材質・標高・起伏**へ収束する。高さは原則単調増加とし、`BCH.elevation=5` は浜中央付近の代表値/フォールバックとしてのみ使う。
+- 複数の陸バイオームに隣接する場合は最長接辺、同長なら3文字コード昇順で採用する。海洋側も同じ規則とする。
 - 隣接陸が存在しない（全周を海/浜で囲まれた孤立浜など）場合のみ、`BCH` 自身の既定植生（温帯・裸地の砂浜）を使う。
-- 標高・起伏（`elevation`=5, `relief`=flat）は `BCH` 自身の値をそのまま使う。継承するのは植生材質のみで、地形は変えない。
+- 3帯境界は高さブレンドと決定論的な低周波揺らぎで連続化し、一直線の境界や段差を作らない。
 
-### 7.2.2 浜 (`BCH`) の塗り方（確定: 連続海浜方式）
+### 7.2.2b 浜 (`BCH`) の塗り方（確定: 連続海浜方式）
 
 案C相当の「主要な砂浜海岸を自然な連続区間として描く」方式を正式採用する。各海岸セルを独立乱数で点在させてはならない。
 
@@ -425,8 +474,16 @@ height(cell) = elevation(biome)
 - 岩石・断崖海岸、山岳海岸、マングローブ、湿地・高層湿原、ツンドラ、氷床・氷原・氷河では `BCH` を引かず、元のバイオームを水際まで延ばす。
 - 固定シードの低周波連続場で候補海岸を区間単位に選ぶ。細かな場は区間端の揺らぎにだけ使い、独立した点状ノイズを作らない。
 - 適格海岸上の1セル間隔は補間して連結し、2セル未満の孤立浜は除去する。ただし1セル陸塊の熱帯小島は全体を浜として残してよい。
-- 出力上の浜は1セル厚を基本とし、海岸線そのものを変更しない。§7.2.1の隣接陸バイオーム植生継承は引き続き適用する。
+- 出力上の浜は1セル厚を基本とし、海岸線そのものを変更しない。上記の3帯化は3D生成時のリージョン内部処理であり、map_makerのセル配置は変更しない。
 - 縮小版PNG／JSONでは最近傍縮小後に海隣接条件と連続性を再検査し、海から離れた浜と孤立1セル浜を周辺の陸バイオームへ戻す。
+
+### 7.2.3 内陸水面 (`LAK` / `SLK`) [確定 2026-07-24]
+
+- `LAK`（湖）は淡水の恒久的な内陸水面、`SLK`（塩湖）は外洋から閉じた塩水面を表す。海洋の `OCN` / `SHF` / `DPO` / `TRN` と混同しない。
+- 高山湖・寒冷湖・熱帯湖は別コードにしない。両コードは `inherit:["elevation"]` で周囲の陸地から標高を継承し、気温は地理圏と解決後標高から導出するため、標高・気候別コードは重複になる。
+- 河川・氾濫原・湿原は既存 `WET` / `MOR`、汽水林は `MNG`、乾上がった塩原は `SLT` を使う。
+- 海洋セルだけはzone未割当(`___`)を維持する。`LAK` / `SLK` は最寄り岸の地理圏を4近傍で決定論的に継承し、地理圏＋解決後標高による気温導出に使う。
+- 1420×900正準マップでは4近傍の外洋連結成分を保護し、内陸成分だけを分類する。黒海・バルト海・ペルシャ湾等、ラスター上は外洋から切れていても実際に海水である成分は海洋コードのまま維持する。
 
 ### 7.3 `BIOMES` 定義への追加フィールド
 
@@ -444,7 +501,7 @@ height(cell) = elevation(biome)
 | 2 | 寒冷乾燥・草原・地中海・熱帯8種追加 | ユーラシア草原・ゴビ・地中海・アフリカ・熱帯海岸 |
 | 3 | 極地・海洋6種追加（氷床・氷冠高原・極地砂漠・浅海・深海・海溝） | 両極の氷床/氷冠・海底地形 |
 | 3.5 | 中間バンドの穴埋め A8種（`MFR`/`IFD`/`SST`/`CDM`/`ARK`/`CDH`/`HRK`/`HGL`）追加、任意で B4種 | 山肌の滑らかな標高勾配（≤1000m刻み） |
-| 4 | コード体系を固定3文字化（付録A）＋ローダを3文字チャンク対応＋旧マップ移行 | 63種の実運用 |
+| 4 | コード体系を固定3文字化（付録A）＋ローダを3文字チャンク対応＋旧マップ移行 | 67種の実運用 |
 | 5 | UI: パレットに標高/気温/湿度表示、ティア順ソート、気候フィルタ | 編集効率 |
 | 6 | 任意景観（depression/salt_flat/温帯雨林 等）＋色パレット検証 | 固有景観の精度 |
 | 7 | 検証ハーネス: 本書§6の地域チェックリストを受け入れテスト化 | 品質の継続保証 |
@@ -457,78 +514,87 @@ height(cell) = elevation(biome)
 2. **バイオーム総数**: 任意景観（海溝・海面下盆地・塩原・温帯雨林）をどこまで第1版に含めるか。
 3. **relief の扱い**: 標高と独立した専用フィールドにするか（本書の方針）、標高に畳み込むか。
 4. **雪線**: ユーザーが氷バイオームを塗り分ける運用（原則6）で十分か、緯度レイヤーを導入するか。
-5. **色パレット**: 63種の色を、画像インポート時の最近傍色マッチが破綻しないように設計できるか（要検証）。
+5. **色パレット**: 67種の色を、画像インポート時の最近傍色マッチが破綻しないように設計できるか（要検証）。
 6. **海の水深勾配**: `shelf_sea`/`deep_ocean`/`ocean_trench` の3段で十分か、連続値が要るか。
 
 ---
 
-## 付録A: 確定バイオーム一覧（モデルA・62種・標高昇順。`ISL` 南国の島は 2026-07-14 オーナー決定で廃止）
+## 付録A: 確定バイオーム一覧（モデルA・67種・表面標高昇順。`ISL` 南国の島は 2026-07-14 オーナー決定で廃止）
 
 全バイオームが絶対標高を持つモデルA。標高昇順。コードは固定3文字・大文字ニーモニック（§7.1）で確定。「旧」列は現行1文字コードとの対応（＝旧マップ移行の変換辞書。新規は —）。気温 寒/温/暑、湿度 乾/中/湿。状態 ◯=実装済み / ＋=新規。color は [app.js](../app.js) `BIOMES` のパレット色。
 
 | 標高m | code | 旧 | 和名 (name) | cat | 気温 | 湿度 | relief | color | 状態 |
 |---:|:---:|:---:|---|---|:---:|:---:|---|:---:|:---:|
-| −8000 | `TRN` | — | 海溝 (ocean_trench) | coastal | 寒 | 湿 | rugged | `#102437` | ＋ |
-| −4000 | `DPO` | — | 深海 (deep_ocean) | coastal | 寒 | 湿 | rolling | `#1e4267` | ＋ |
-| −200 | `DEP` | — | 海面下盆地 (depression) | arid | 暑 | 乾 | flat | `#be9c37` | ＋任意 |
-| −100 | `SHF` | — | 浅海・大陸棚 (shelf_sea) | coastal | 温 | 湿 | flat | `#2c6196` | ＋ |
-| 0 | `OCN` | O | 海 (ocean) | coastal | 温 | 湿 | flat | `#3270ae` | ◯ |
-| 0 | `MNG` | — | マングローブ (mangrove) | coastal | 暑 | 湿 | flat | `#356e65` | ＋ |
+| −8000 | `TRN` | — | 海溝 (ocean_trench) | coastal | 寒 | 湿 | rugged | `#152b40` | ＋ |
+| −4000 | `DPO` | — | 深海 (deep_ocean) | coastal | 寒 | 湿 | rolling | `#1b3a67` | ＋ |
+| −200 | `DEP` | — | 海面下盆地 (depression) | arid | 暑 | 乾 | flat | `#d4a93f` | ＋任意 |
+| −100 | `SHF` | — | 浅海・大陸棚 (shelf_sea) | coastal | 温 | 湿 | flat | `#1a4b74` | ＋ |
+| 0 | `OCN` | O | 海 (ocean) | coastal | 温 | 湿 | flat | `#3873a8` | ◯ |
+| 0* | `SLK` | — | 塩湖 (saline_lake) | inland_water | 温 | 乾 | flat | `#5b8495` | ＋ |
+| 0 | `MNG` | — | マングローブ (mangrove) | coastal | 暑 | 湿 | flat | `#3d706c` | ＋ |
 | 5 | `BCH` | B | 浜 (beach) | coastal | 温 | 湿 | flat | `#ffe1b2` | ◯ |
-| 50 | `TWN` | T | セントラルシティ (town) | hub | 温 | 中 | flat | `#808080` | ◯ |
-| 50 | `WET` | W | 湿地 (wetland) | wetland | 温 | 湿 | flat | `#38756b` | ◯ |
-| 100 | `PLN` | P | 平原 (plains) | grassland | 温 | 中 | flat | `#527e25` | ◯ |
-| 100 | `JGL` | J | 平地ジャングル (lowland_jungle) | jungle | 暑 | 湿 | flat | `#15653d` | ◯ |
-| 100 | `PLR` | — | 極地砂漠 (polar_desert) | frozen | 寒 | 乾 | flat | `#91c5ca` | ＋ |
-| 150 | `MDW` | Y | 花畑メドウ (meadow) | grassland | 温 | 中 | flat | `#73b234` | ◯ |
-| 200 | `FOR` | R | 森林 (forest) | forest | 温 | 中 | rolling | `#2b5922` | ◯ |
-| 200 | `DSR` | D | 砂漠 (desert) | arid | 暑 | 乾 | rolling | `#cdae51` | ◯ |
-| 250 | `SAV` | V | サバンナ (savanna) | grassland | 暑 | 乾 | flat | `#b8df90` | ◯ |
-| 300 | `SNW` | S | 雪原 (snowfield) | frozen | 寒 | 中 | flat | `#94c7cc` | ◯ |
-| 300 | `SHR` | — | 地中海性低木 (shrubland) | grassland | 温 | 乾 | rolling | `#6c6a37` | ＋ |
-| 300 | `DRF` | — | 熱帯季節林 (dry_forest) | jungle | 暑 | 中 | rolling | `#197647` | ＋ |
-| 400 | `TND` | U | ツンドラ (tundra) | frozen | 寒 | 乾 | flat | `#98c9cd` | ◯ |
-| 400 | `STP` | — | 温帯ステップ (steppe) | grassland | 温 | 乾 | flat | `#76743d` | ＋ |
-| 400 | `THN` | — | 半乾燥低木 (thorn_scrub) | arid | 暑 | 乾 | flat | `#d0b35d` | ＋ |
-| 500 | `WDH` | F | 山林 (wooded_hills) | forest | 温 | 中 | rugged | `#428934` | ◯ |
-| 500 | `ICE` | — | 氷床 (ice_sheet) | frozen | 寒 | 湿 | flat | `#9bcbcf` | ＋ |
-| 600 | `TGA` | C | タイガ (taiga) | forest | 寒 | 中 | rolling | `#295b46` | ◯ |
-| 800 | `PLT` | A | 高原 (plateau) | grassland | 温 | 中 | rolling | `#97954e` | ◯ |
-| 800 | `DRU` | — | 丘陵季節林 (monsoon_upland) | jungle | 暑 | 中 | rolling | `#23a463` | ＋ |
-| 900 | `CTG` | H | 寒冷タイガ (cold_taiga) | forest | 寒 | 中 | rolling | `#3e896a` | ◯ |
-| 900 | `MJG` | G | 山地ジャングル (montane_jungle) | jungle | 暑 | 湿 | rugged | `#25ad69` | ◯ |
-| 1000 | `MSA` | E | メサ (mesa) | mountain | 暑 | 乾 | rugged | `#9b4427` | ◯ |
-| 1000 | `DPL` | Q | 乾燥高原 (dry_plateau) | arid | 温 | 乾 | rolling | `#dec98c` | ◯ |
-| 1000 | `CDS` | — | 寒冷砂漠 (cold_desert) | arid | 寒 | 乾 | rolling | `#7e6144` | ＋ |
-| 1000 | `SVH` | — | 高地サバンナ (highland_savanna) | grassland | 暑 | 乾 | rolling | `#a8a657` | ＋ |
-| 1100 | `MFR` | — | 山地林 (montane_forest) | forest | 温 | 中 | rugged | `#88cd7a` | ＋ |
-| 1200 | `RPL` | L | 岩石高原 (rocky_plateau) | mountain | 温 | 乾 | rolling | `#b44f2d` | ◯ |
-| 1200 | `MOR` | 2 | 高層湿原 (high_moor) | wetland | 寒 | 湿 | flat | `#9fd1c8` | ◯ |
-| 1200 | `IFD` | — | 氷原 (icefield) | frozen | 寒 | 湿 | rolling | `#acd4d7` | ＋ |
-| 1300 | `HST` | — | 高原ステップ (highland_steppe) | grassland | 寒 | 乾 | rolling | `#b4b26e` | ＋ |
-| 1400 | `RFM` | — | 中山ジャングル (montane_rainforest) | jungle | 暑 | 湿 | rugged | `#31d382` | ＋ |
-| 1500 | `SUB` | 1 | 亜高山林 (subalpine_forest) | forest | 寒 | 中 | rugged | `#87c9ae` | ◯ |
-| 1500 | `HDS` | Z | 高地砂漠 (highland_desert) | arid | 温 | 乾 | rolling | `#e8dab0` | ◯ |
-| 1800 | `VOL` | K | 火山 (volcano) | mountain | 暑 | 乾 | peak | `#d88164` | ◯ |
-| 1900 | `SST` | — | 亜高山ステップ (subalpine_steppe) | grassland | 寒 | 乾 | rolling | `#cecda1` | ＋ |
-| 2000 | `MTN` | M | 山岳 (mountain) | mountain | 寒 | 中 | rugged | `#2b2e31` | ◯ |
-| 2000 | `GLC` | I | 氷河・山岳 (glacier) | frozen | 寒 | 湿 | rugged | `#a6b9c9` | ◯ |
-| 2000 | `CLF` | — | 雲霧林 (cloud_forest) | jungle | 暑 | 湿 | rugged | `#68dfa3` | ＋ |
-| 2200 | `CDM` | — | 山地寒冷砂漠 (montane_cold_desert) | arid | 寒 | 乾 | rolling | `#b18f6d` | ＋ |
-| 2500 | `ALG` | 3 | 高山草原 (alpine_grassland) | alpine | 寒 | 中 | rolling | `#5c663d` | ◯ |
-| 2800 | `ARK` | — | 高山岩稜 (alpine_rock) | mountain | 寒 | 中 | rugged | `#43474c` | ＋ |
-| 3000 | `ALT` | 4 | 高山ツンドラ (alpine_tundra) | alpine | 寒 | 乾 | rolling | `#7e8c54` | ◯ |
-| 3200 | `CDH` | — | 高地寒冷砂漠 (high_cold_desert) | arid | 寒 | 乾 | flat | `#cdb7a2` | ＋ |
-| 3500 | `SNM` | X | 雪の山岳 (snowy_mtn) | alpine | 寒 | 中 | peak | `#c4c7ca` | ◯ |
-| 3500 | `IDM` | — | 氷冠高原 (ice_dome) | frozen | 寒 | 湿 | flat | `#e3f1f2` | ＋ |
-| 3600 | `SLT` | — | 塩原 (salt_flat) | arid | 寒 | 乾 | flat | `#cdb8a2` | ＋任意 |
-| 3600 | `HRK` | — | 高峰岩壁 (high_rock) | mountain | 寒 | 乾 | rugged | `#5b6167` | ＋ |
-| 3800 | `AFF` | — | 高山荒原 (alpine_fell) | alpine | 寒 | 乾 | rolling | `#acb889` | ＋ |
-| 4200 | `CHL` | — | 寒冷高原 (cold_highland) | alpine | 寒 | 乾 | flat | `#c1c9a6` | ＋ |
-| 4500 | `HGL` | — | 高地氷河 (high_glacier) | frozen | 寒 | 湿 | rugged | `#ccd7e0` | ＋ |
-| 4800 | `HMT` | — | 高山 (high_mountain) | alpine | 寒 | 中 | rugged | `#d1d4d6` | ＋ |
-| 5500 | `PSN` | — | 万年雪冠 (permanent_snow) | alpine | 寒 | 湿 | peak | `#d6d9db` | ＋ |
-| 6800 | `XPK` | — | 超高山峰 (extreme_peak) | alpine | 寒 | 乾 | peak | `#e4e6e7` | ＋ |
-| 8500 | `HIM` | — | 極高山・ヒマラヤ (himalaya) | alpine | 寒 | 乾 | peak | `#f4f5f5` | ＋ |
+| 50 | `ISH` | — | 棚氷 (ice_shelf) | coastal | 寒 | 湿 | flat | `#4ca9ca` | ＋ |
+| 50 | `TWN` | T | セントラルシティ (town) | hub | 温 | 中 | flat | `#837e7d` | ◯ |
+| 50 | `WET` | W | 湿地 (wetland) | wetland | 温 | 湿 | flat | `#428376` | ◯ |
+| 100 | `PLN` | P | 平原 (plains) | grassland | 温 | 中 | flat | `#4f7d2a` | ◯ |
+| 100* | `LAK` | — | 湖 (lake) | inland_water | 温 | 湿 | flat | `#3094b8` | ＋ |
+| 100 | `JGL` | J | 平地ジャングル (lowland_jungle) | jungle | 暑 | 湿 | flat | `#116b44` | ◯ |
+| 100 | `PLR` | — | 極地砂漠 (polar_desert) | frozen | 寒 | 乾 | flat | `#92bfa9` | ＋ |
+| 150 | `MDW` | Y | 花畑メドウ (meadow) | grassland | 温 | 中 | flat | `#6db92c` | ◯ |
+| 200 | `FOR` | R | 森林 (forest) | forest | 温 | 中 | rolling | `#386b2d` | ◯ |
+| 200 | `DSR` | D | 砂漠 (desert) | arid | 暑 | 乾 | rolling | `#d4bd6b` | ◯ |
+| 250 | `SAV` | V | サバンナ (savanna) | grassland | 暑 | 乾 | flat | `#b6dc82` | ◯ |
+| 300 | `SNW` | S | 雪原 (snowfield) | frozen | 寒 | 中 | flat | `#a7cfba` | ◯ |
+| 300 | `SHR` | — | 硬葉低木地 (shrubland) | grassland | 温 | 乾 | rolling | `#616034` | ＋ |
+| 300 | `DRF` | — | 熱帯季節林 (dry_forest) | jungle | 暑 | 中 | rolling | `#228650` | ＋ |
+| 400 | `TND` | U | ツンドラ (tundra) | frozen | 寒 | 乾 | flat | `#709d89` | ◯ |
+| 400 | `STP` | — | 温帯ステップ (steppe) | grassland | 温 | 乾 | flat | `#818147` | ＋ |
+| 400 | `THN` | — | 半乾燥低木 (thorn_scrub) | arid | 暑 | 乾 | flat | `#dcbc5c` | ＋ |
+| 500 | `WDH` | F | 山林 (wooded_hills) | forest | 温 | 中 | rugged | `#40842a` | ◯ |
+| 500 | `ICE` | — | 低地氷床 (ice_sheet) | frozen | 寒 | 湿 | flat | `#7ec3d9` | ＋ |
+| 600 | `TGA` | C | タイガ (taiga) | forest | 寒 | 中 | rolling | `#204f3d` | ◯ |
+| 800 | `PLT` | A | 高原 (plateau) | grassland | 温 | 中 | rolling | `#86873d` | ◯ |
+| 800 | `DRU` | — | 丘陵季節林 (monsoon_upland) | jungle | 暑 | 中 | rolling | `#1eb171` | ＋ |
+| 900 | `CTG` | H | 寒冷タイガ (cold_taiga) | forest | 寒 | 中 | rolling | `#286348` | ◯ |
+| 900 | `MJG` | G | 山地ジャングル (montane_jungle) | jungle | 暑 | 湿 | rugged | `#1bb268` | ◯ |
+| 1000 | `MSA` | E | メサ (mesa) | mountain | 暑 | 乾 | rugged | `#a04e32` | ◯ |
+| 1000 | `DPL` | Q | 乾燥高原 (dry_plateau) | arid | 温 | 乾 | rolling | `#dac78e` | ◯ |
+| 1000 | `CDS` | — | 寒冷砂漠 (cold_desert) | arid | 寒 | 乾 | rolling | `#966a4a` | ＋ |
+| 1000 | `SVH` | — | 高地サバンナ (highland_savanna) | grassland | 暑 | 乾 | rolling | `#a1a45b` | ＋ |
+| 1100 | `MFR` | — | 山地林 (montane_forest) | forest | 温 | 中 | rugged | `#8ed07f` | ＋ |
+| 1200 | `RPL` | L | 岩石高原 (rocky_plateau) | mountain | 温 | 乾 | rolling | `#c6542e` | ◯ |
+| 1200 | `MOR` | 2 | 高層湿原 (high_moor) | wetland | 寒 | 湿 | flat | `#8ac8c1` | ◯ |
+| 1200 | `IFD` | — | 高原氷原 (icefield) | frozen | 寒 | 湿 | rolling | `#7fb9da` | ＋ |
+| 1300 | `HST` | — | 高原ステップ (highland_steppe) | grassland | 寒 | 乾 | rolling | `#b0a766` | ＋ |
+| 1400 | `RFM` | — | 中山ジャングル (montane_rainforest) | jungle | 暑 | 湿 | rugged | `#24ce74` | ＋ |
+| 1500 | `SUB` | 1 | 亜高山林 (subalpine_forest) | forest | 寒 | 中 | rugged | `#65a88e` | ◯ |
+| 1500 | `HDS` | Z | 高地砂漠 (highland_desert) | arid | 温 | 乾 | rolling | `#f2e9c5` | ◯ |
+| 1800 | `BIC` | — | 海面下盆地氷床 (basin_ice_sheet) | frozen | 寒 | 湿 | flat | `#97c7d7` | ＋ |
+| 1800‡ | `VOL` | K | 火山 (volcano) | mountain | 暑 | 乾 | peak | `#da7461` | ◯ |
+| 1900 | `SST` | — | 亜高山ステップ (subalpine_steppe) | grassland | 寒 | 乾 | rolling | `#d1cfb4` | ＋ |
+| 2000 | `MTN` | M | 山岳 (mountain) | mountain | 寒 | 中 | rugged | `#2e3236` | ◯ |
+| 2000 | `GLC` | I | 山岳氷河 (glacier) | frozen | 寒 | 湿 | rugged | `#9bacbf` | ◯ |
+| 2000 | `CLF` | — | 雲霧林 (cloud_forest) | jungle | 暑 | 湿 | rugged | `#6ce4a5` | ＋ |
+| 2200 | `CDM` | — | 山地寒冷砂漠 (montane_cold_desert) | arid | 寒 | 乾 | rolling | `#ac9276` | ＋ |
+| 2500 | `BMI` | — | 埋没山地氷床 (buried_mountain_ice) | frozen | 寒 | 湿 | rolling | `#aad3e7` | ＋ |
+| 2500 | `ALG` | 3 | 高山草原 (alpine_grassland) | alpine | 寒 | 中 | rolling | `#6b7847` | ◯ |
+| 2800 | `ARK` | — | 高山岩稜 (alpine_rock) | mountain | 寒 | 中 | rugged | `#4c535c` | ＋ |
+| 3000 | `ALT` | 4 | 高山ツンドラ (alpine_tundra) | alpine | 寒 | 乾 | rolling | `#818f4d` | ◯ |
+| 3200 | `CDH` | — | 高地寒冷砂漠 (high_cold_desert) | arid | 寒 | 乾 | flat | `#d1c4b9` | ＋ |
+| 3500 | `SNM` | X | 雪の山岳 (snowy_mtn) | alpine | 寒 | 中 | peak | `#afb6bc` | ◯ |
+| 3500 | `IDM` | — | 氷冠高原 (ice_dome) | frozen | 寒 | 湿 | flat | `#c8e3ee` | ＋ |
+| 3600 | `SLT` | — | 塩原 (salt_flat) | arid | 寒 | 乾 | flat | `#ccb396` | ＋任意 |
+| 3600 | `HRK` | — | 高峰岩壁 (high_rock) | mountain | 寒 | 乾 | rugged | `#545e6c` | ＋ |
+| 3800 | `AFF` | — | 高山荒原 (alpine_fell) | alpine | 寒 | 乾 | rolling | `#b7c09c` | ＋ |
+| 4200 | `CHL` | — | 寒冷高原 (cold_highland) | alpine | 寒 | 乾 | flat | `#c6d2a6` | ＋ |
+| 4500 | `HGL` | — | 高地氷河 (high_glacier) | frozen | 寒 | 湿 | rugged | `#b4c8d6` | ＋ |
+| 4800 | `HMT` | — | 高山 (high_mountain) | alpine | 寒 | 中 | rugged | `#bec4c9` | ＋ |
+| 5500 | `PSN` | — | 万年雪冠 (permanent_snow) | alpine | 寒 | 湿 | peak | `#ced1d3` | ＋ |
+| 6800 | `XPK` | — | 超高山峰 (extreme_peak) | alpine | 寒 | 乾 | peak | `#dededf` | ＋ |
+| 8500 | `HIM` | — | 極高山・ヒマラヤ (himalaya) | alpine | 寒 | 乾 | peak | `#f2f5f5` | ＋ |
 
-**内訳**: 全62種（既存 ◯30 ＋ 新規 ＋33 − `ISL`廃止1、うち任意 ＋2＝海面下盆地 `DEP`・塩原 `SLT`）。うち中間バンドの穴埋め12種（A8＝`MFR`/`IFD`/`SST`/`CDM`/`ARK`/`CDH`/`HRK`/`HGL`、B4＝`DRU`/`SVH`/`RFM`/`AFF`。§5）。標高レンジ −8000m〜+8500m。最上位 `HIM`(8500) が全球最大アンカーのため、特別処理なしにヒマラヤが世界最高になる（原則3）。標高同値の行（例 100m の `PLN`/`JGL`/`PLR`、3500m の `SNM`/`IDM`）は気温・湿度・relief で塗り分ける。全63コードは一意。
+`*` はフォールバック標高。`LAK` / `SLK` と `SLT` は `inherit:["elevation"]` により正準マップ上では周囲標高を継承する。
+
+`‡` `VOL` は絶対標高で分割せず、`elevation_mode:"relative"`, `prominence:1800`, `inherit:["base_elevation","climate_cover"]` により、周辺基礎標高＋初期比高1,800mで生成する。表の値は旧リーダー用フォールバック。成層火山・楯状火山・カルデラの差は将来、標高別バイオームでなく火山プロファイル/構造メタデータで表す。
+
+**内訳**: 全67種（従来65種＋内陸水面 `LAK`/`SLK` 2種）。氷を持つ地形は `ISH`/`ICE`/`IFD`/`BIC`/`GLC`/`BMI`/`IDM`/`HGL` の8種で、表面標高だけでなく地下岩盤と氷厚を確定する。標高レンジ −8000m〜+8500m。最上位 `HIM`(8500) が全球最大アンカーのため、特別処理なしにヒマラヤが世界最高になる（原則3）。全67コードは一意。

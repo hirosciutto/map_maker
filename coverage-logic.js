@@ -25,7 +25,7 @@ export const UNPAINTED = "___";
 // roam_weight>0 の陸ピクセルを検査。
 //   unpainted: 地理圏が未塗り(___)= まだ塗っていないだけ。塗れば消える。
 //   dead:      塗り済みだが (biome,zone) に出現種族が無い = 生息域の穴。
-export function findDead(biomeGrid, zoneGrid, w, h, roam, alive) {
+export function findDead(biomeGrid, zoneGrid, w, h, roam, alive, excludeZones = null) {
   const dead = [];
   const unpainted = [];
   let checked = 0;
@@ -35,8 +35,9 @@ export function findDead(biomeGrid, zoneGrid, w, h, roam, alive) {
     for (let x = 0; x < w; x++) {
       const b = biomeGrid[y][x];
       if (!(roam[b] > 0)) continue; // 意図的に空(海・街・最高峰)
-      checked++;
       const z = zoneGrid[y][x];
+      if (excludeZones && excludeZones.has(z)) continue; // 対象外zone(セントラル等)は数えない
+      checked++;
       if (z === UNPAINTED) {
         unpainted.push([x, y]); // 未塗り(要塗り。デッドとは別)
         continue;

@@ -111,8 +111,6 @@ try {
   await page.locator("#selectionConfirmBtn").click();
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(4, 4)), "PLN");
   await page.evaluate((sourceId) => window.__mapMakerTest.activateTab(sourceId), sourceTab.id);
-  assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(3, 3)), "OCN");
-  await page.locator("#undoBtn").click();
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(3, 3)), "PLN");
   await page.evaluate((targetId) => window.__mapMakerTest.activateTab(targetId), targetTab.id);
   await page.locator("#undoBtn").click();

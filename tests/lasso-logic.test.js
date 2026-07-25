@@ -25,6 +25,7 @@ import {
   scaleEntries,
   selectionBounds,
   selectionMapsEqual,
+  transformEntriesAffine,
 } from "../lasso-logic.js";
 
 const square = [
@@ -127,6 +128,46 @@ const scaled = scaleCell(2, 1, 1, 1, 2, 1);
 assert.equal(scaled.x, 4);
 assert.equal(scaled.y, 1);
 
+// transformEntriesAffine: 単一スケールは scaleEntries と一致
+{
+  const entries = [
+    { x: 10, y: 10, code: "A" },
+    { x: 11, y: 10, code: "B" },
+    { x: 10, y: 11, code: "C" },
+    { x: 11, y: 11, code: "D" },
+  ];
+  const anchorX = 10, anchorY = 10, f = 2;
+  const viaScaleEntries = scaleEntries(entries, anchorX, anchorY, f, f);
+  // center 空間の等価アフィン: sx=f, tx=anchor*(1-f)
+  const viaAffine = transformEntriesAffine(entries, f, f, anchorX * (1 - f), anchorY * (1 - f));
+  assert.deepEqual(viaAffine, viaScaleEntries, "affine 単発 = scaleEntries");
+}
+
+// 縮小→拡大を累積アフィンで合成すると原データを完全復元する（浸食しない）
+{
+  const original = [];
+  for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) original.push({ x, y, code: `${x},${y}` });
+  const anchor = 0;
+  // 0.5x を center 空間へ: s=0.5, t=anchor*(1-0.5)
+  let s = 0.5, t = anchor * (1 - 0.5);
+  // 続けて 2x を合成(同じ anchor): new_s = 2*s, new_t = 2*t + anchor*(1-2)
+  const f2 = 2;
+  const s2 = f2 * s;
+  const t2 = f2 * t + anchor * (1 - f2);
+  const recovered = transformEntriesAffine(original, s2, s2, t2, t2);
+  assert.equal(recovered.length, original.length, "縮小→拡大で全セル復元(浸食なし)");
+  assert.deepEqual(
+    new Set(recovered.map((e) => `${e.x},${e.y}`)),
+    new Set(original.map((e) => `${e.x},${e.y}`)),
+    "座標も原形に一致",
+  );
+
+  // 対比: 一旦セル化してから再スケールすると欠落する（旧挙動の再現）
+  const shrunk = scaleEntries(original, anchor, anchor, 0.5, 0.5);
+  const reExpanded = scaleEntries(shrunk, anchor, anchor, 2, 2);
+  assert.ok(reExpanded.length < original.length, "旧方式(再サンプリング)はセルが欠落する");
+}
+
 const scaleGrid = Array.from({ length: 6 }, () => Array.from({ length: 6 }, () => "OCN"));
 scaleGrid[1][1] = "P";
 scaleGrid[1][2] = "P";
@@ -199,6 +240,55 @@ assert.equal(padded[2][1], "C");
 assert.equal(padded[2][2], "D");
 assert.equal(padded[0][0], "OCN");
 assert.equal(padded[3][3], "OCN");
+
+// 起点指定: 左上固定で拡大 → 右下側に海が追加される
+const paddedTopLeft = resizeGridCanvas(
+  [
+    ["A", "B"],
+    ["C", "D"],
+  ],
+  4,
+  4,
+  "OCN",
+  "top-left",
+);
+assert.equal(paddedTopLeft[0][0], "A");
+assert.equal(paddedTopLeft[1][1], "D");
+assert.equal(paddedTopLeft[0][2], "OCN");
+assert.equal(paddedTopLeft[3][3], "OCN");
+
+// 起点指定: 右下固定で縮小 → 右下側が残る
+const croppedBottomRight = resizeGridCanvas(
+  [
+    ["A", "B", "C"],
+    ["D", "E", "F"],
+    ["G", "H", "I"],
+  ],
+  2,
+  2,
+  "OCN",
+  "bottom-right",
+);
+assert.deepEqual(croppedBottomRight, [
+  ["E", "F"],
+  ["H", "I"],
+]);
+
+// 起点指定: 上固定で拡大 → 下側に海、横は中央寄せ
+const paddedTop = resizeGridCanvas(
+  [
+    ["A", "B"],
+    ["C", "D"],
+  ],
+  4,
+  4,
+  "OCN",
+  "top",
+);
+assert.equal(paddedTop[0][1], "A");
+assert.equal(paddedTop[0][2], "B");
+assert.equal(paddedTop[1][1], "C");
+assert.equal(paddedTop[3][1], "OCN");
 
 const neighborGrid = Array.from({ length: 4 }, () => Array.from({ length: 4 }, () => "OCN"));
 neighborGrid[1][0] = "P";
@@ -306,6 +396,29 @@ const replaced = applySelectionContentReplace(
   6,
   () => true,
 );
+
+const shrinkGrid = [
+  ["PLN", "PLN", "PLN"],
+  ["PLN", "PLN", "PLN"],
+  ["PLN", "PLN", "PLN"],
+];
+const shrinkSource = new Map([
+  ["0,0", "PLN"], ["1,0", "PLN"], ["2,0", "PLN"],
+  ["0,1", "PLN"], ["1,1", "PLN"], ["2,1", "PLN"],
+  ["0,2", "PLN"], ["1,2", "PLN"], ["2,2", "PLN"],
+]);
+const shrinkTarget = new Map([["1,1", "PLN"]]);
+const shrunk = applySelectionContentReplace(
+  shrinkGrid,
+  shrinkSource,
+  shrinkTarget,
+  3,
+  () => true,
+  { clearCode: "DPO", fillCleared: false },
+);
+assert.equal(shrunk.grid[0][0], "DPO");
+assert.equal(shrunk.grid[1][1], "PLN");
+assert.equal(shrunk.sourceFilled, 0);
 assert.ok(replaced.cells.size > 0);
 assert.ok(!replaced.cells.has("4,1") || afterLeftCells.has("4,1"));
 
