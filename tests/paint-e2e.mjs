@@ -62,12 +62,12 @@ function cellPosition(x, y, zoom) {
 }
 
 async function paintAtCell(page, x, y) {
-  const zoom = Number(await page.locator("#zoomRange").inputValue());
+  const zoom = await page.evaluate(() => window.__mapMakerTest.getZoom());
   await page.locator("#mapCanvas").click({ position: cellPosition(x, y, zoom) });
 }
 
 async function dragCells(page, fromX, fromY, toX, toY) {
-  const zoom = Number(await page.locator("#zoomRange").inputValue());
+  const zoom = await page.evaluate(() => window.__mapMakerTest.getZoom());
   const canvas = page.locator("#mapCanvas");
   await canvas.hover({ position: cellPosition(fromX, fromY, zoom) });
   await page.mouse.down();

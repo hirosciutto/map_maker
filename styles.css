@@ -347,6 +347,80 @@ h2 {
   padding: 1px 0;
 }
 
+.cov-result .cov-clickable {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.cov-result .cov-clickable:hover {
+  filter: brightness(1.2);
+}
+
+/* 座標一覧ポップアップ */
+.coord-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.coord-modal[hidden] {
+  display: none;
+}
+
+.coord-modal-panel {
+  width: min(440px, 92vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: #151b25;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+
+.coord-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coord-modal-head strong {
+  font-size: 14px;
+}
+
+.coord-modal-head button {
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 8px;
+}
+
+.coord-modal-hint {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 4px 0 8px;
+}
+
+.coord-modal-list {
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 5px;
+}
+
+.coord-chip {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 4px 6px;
+  text-align: center;
+}
+
 .layer-switch {
   display: flex;
   gap: 6px;
@@ -501,6 +575,52 @@ input[type="number"] {
   grid-column: 3;
   color: var(--muted);
   font-size: 11px;
+}
+
+.size-anchor-field {
+  display: grid;
+  gap: 4px;
+  padding-left: 22px;
+}
+
+.size-anchor-field.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.size-anchor-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.size-anchor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  gap: 3px;
+}
+
+.size-anchor-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.size-anchor-option span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.size-anchor-option input:checked + span {
+  border-color: var(--accent);
+  background: #2a3548;
+  color: #fff;
 }
 
 input[type="range"] {
@@ -680,7 +800,7 @@ input[type="range"] {
 }
 
 .palette-row.zone-row {
-  grid-template-columns: 20px minmax(0, 1fr);
+  grid-template-columns: 16px 20px minmax(0, 1fr);
 }
 
 .palette-row.masked {
@@ -726,6 +846,14 @@ input[type="range"] {
   flex-shrink: 0;
   color: var(--muted);
   font-size: 10px;
+}
+
+.biome-elev {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 #message {

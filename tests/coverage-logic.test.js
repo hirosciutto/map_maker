@@ -3,8 +3,8 @@ import { HABITAT } from "../habitat-data.js";
 import { buildCoverage, findDead, repaint } from "../coverage-logic.js";
 
 // 生成データの健全性
-assert.equal(HABITAT.species.length, 53, "53種");
-assert.equal(Object.keys(HABITAT.roam).length, 62, "62 biome");
+assert.equal(HABITAT.species.length, 71, "71種");
+assert.equal(Object.keys(HABITAT.roam).length, 67, "67 biome");
 assert.equal(HABITAT.zones.length, 30, "30 zone");
 
 const { alive, zok } = buildCoverage(HABITAT.species);

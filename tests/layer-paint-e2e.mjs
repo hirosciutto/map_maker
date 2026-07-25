@@ -58,12 +58,12 @@ function cellPos(x, y, zoom) {
 }
 
 async function paintAt(page, x, y) {
-  const zoom = Number(await page.locator("#zoomRange").inputValue());
+  const zoom = await page.evaluate(() => window.__mapMakerTest.getZoom());
   await page.locator("#mapCanvas").click({ position: cellPos(x, y, zoom) });
 }
 
 async function dragCrop(page, x0, y0, x1, y1) {
-  const zoom = Number(await page.locator("#zoomRange").inputValue());
+  const zoom = await page.evaluate(() => window.__mapMakerTest.getZoom());
   const canvas = page.locator("#mapCanvas");
   await canvas.hover({ position: cellPos(x0, y0, zoom) });
   await page.mouse.down();
@@ -150,6 +150,27 @@ try {
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(0, 1)), "JPN");
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(2, 0)), "___");
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(2, 2)), "___");
+
+  // Layer 2 exposes two erasers. Magic eraser removes only 4-neighbor-connected
+  // cells of the clicked zone; brush eraser removes only the painted pixels.
+  assert.equal(await page.locator('[data-zone-tool]').first().isVisible(), true);
+  await page.evaluate(() => {
+    window.__mapMakerTest.setGrids(
+      ["PLNPLNPLN", "PLNPLNPLN", "PLNPLNPLN"],
+      ["EUREURJPN", "EURJPNJPN", "AFWAFWJPN"],
+    );
+  });
+  await setTool("zone-magic-erase");
+  await paintAt(page, 0, 0);
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(0, 0)), "___");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(1, 0)), "___");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(0, 1)), "___");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(1, 1)), "JPN");
+  await setTool("zone-erase");
+  await page.locator('[data-brush-size="1"]').click();
+  await paintAt(page, 1, 1);
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(1, 1)), "___");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoneCell(2, 1)), "JPN");
 
   assert.equal(errors.length, 0, errors.join("; "));
   console.log("layer-paint-e2e: all tests passed");

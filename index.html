@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Blockland Map Maker</title>
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=20">
 </head>
 <body>
   <div id="app">
@@ -52,6 +52,7 @@
         <div class="layer-switch" role="radiogroup" aria-label="編集レイヤー">
           <button id="layerBiomeBtn" class="layer-btn active" type="button">レイヤー1: バイオーム</button>
           <button id="layerZoneBtn" class="layer-btn" type="button">レイヤー2: 地理圏</button>
+          <button id="layerTierBtn" class="layer-btn" type="button">レイヤー3: 区画ティア</button>
         </div>
         <label id="zoneTransRow" class="cov-toggle" hidden><input id="zoneTransToggle" type="checkbox"> レイヤー1(バイオーム)を透かして表示</label>
         <div id="zoneFilterRow" class="zone-filter" hidden>
@@ -62,11 +63,14 @@
         <div id="coveragePanel" class="coverage-panel" hidden>
           <div class="row">
             <button id="coverageCheckBtn" type="button">被覆チェック</button>
-            <button id="coverageFixBtn" type="button" disabled>近傍zoneで自動修正</button>
+          </div>
+          <div class="row">
+            <button id="coverageFixBtn" type="button" disabled>デッドを近傍で修正</button>
+            <button id="coverageFillBtn" type="button" disabled>未塗りを近傍で埋める</button>
           </div>
           <label class="cov-toggle"><input id="coverageShowToggle" type="checkbox"> デッド(赤)・未塗り(橙)を表示</label>
           <div id="coverageResult" class="cov-result"></div>
-          <p class="hint">動物が1種も出現しない陸ピクセルを検出。自動修正はその zone を最寄りの出現可能 zone へ塗替(Undo可)。</p>
+          <p class="hint">動物が1種も出現しない陸ピクセルを検出。修正/埋めはその zone を最寄りの出現可能 zone へ塗替(Undo可)。結果の「デッド/未塗り」行をクリックすると座標一覧を表示。</p>
         </div>
         <div class="palette-actions">
           <button id="clearHighlightBtn" type="button">ハイライト解除</button>
@@ -90,6 +94,20 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2a2 2 0 0 0 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h3"/><path d="M2 17h3"/></svg>
               </span>
               <span class="tool-label">塗り</span>
+            </label>
+            <label class="tool-option" data-zone-tool title="ブラシ型消しゴム" hidden>
+              <input type="radio" name="tool" value="zone-erase">
+              <span class="tool-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4-4L14.5 5.5a2.8 2.8 0 0 1 4 0 2.8 2.8 0 0 1 0 4L7 21Z"/><path d="m11 9 4 4"/><path d="M7 21h12"/></svg>
+              </span>
+              <span class="tool-label">消しゴム</span>
+            </label>
+            <label class="tool-option" data-zone-tool title="接続する同色を消去" hidden>
+              <input type="radio" name="tool" value="zone-magic-erase">
+              <span class="tool-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4-4L14.5 5.5a2.8 2.8 0 0 1 4 0 2.8 2.8 0 0 1 0 4L7 21Z"/><path d="m11 9 4 4"/><path d="M19 2v4M17 4h4M20 14v3M18.5 15.5h3"/></svg>
+              </span>
+              <span class="tool-label">マジック消去</span>
             </label>
             <label class="tool-option" title="スポイト">
               <input type="radio" name="tool" value="picker">
@@ -127,7 +145,7 @@
               <span class="tool-label">移動</span>
             </label>
           </div>
-          <p class="hint">投げ縄は選択・変形用。切取は矩形ドラッグで残す範囲を指定し、○でキャンバス化、×でキャンセル。</p>
+          <p class="hint">投げ縄は選択・変形用。別タブへドラッグすると複製され、移動元は残ります。レイヤー2ではブラシ消去と接続同色のマジック消去を使用できます。</p>
         </div>
         <div class="field" id="brushSizeField">
           <label>ペンサイズ <span id="brushSizeLabel">1 (1×1)</span></label>
@@ -212,8 +230,40 @@
             <label class="size-mode-option">
               <input type="radio" name="canvasSizeMode" value="canvas">
               <span>切り取り／海余白</span>
-              <small>縮小は中央切り取り、拡大は周囲に海を追加</small>
+              <small>縮小は起点側を残して切り取り、拡大は反対側に海を追加</small>
             </label>
+            <div class="size-anchor-field" id="canvasAnchorField">
+              <span class="size-anchor-label">起点(固定する側)</span>
+              <div class="size-anchor-grid" role="radiogroup" aria-label="サイズ変更の起点">
+                <label class="size-anchor-option" title="左上">
+                  <input type="radio" name="canvasAnchor" value="top-left"><span>↖</span>
+                </label>
+                <label class="size-anchor-option" title="上">
+                  <input type="radio" name="canvasAnchor" value="top"><span>↑</span>
+                </label>
+                <label class="size-anchor-option" title="右上">
+                  <input type="radio" name="canvasAnchor" value="top-right"><span>↗</span>
+                </label>
+                <label class="size-anchor-option" title="左">
+                  <input type="radio" name="canvasAnchor" value="left"><span>←</span>
+                </label>
+                <label class="size-anchor-option" title="中央">
+                  <input type="radio" name="canvasAnchor" value="center" checked><span>・</span>
+                </label>
+                <label class="size-anchor-option" title="右">
+                  <input type="radio" name="canvasAnchor" value="right"><span>→</span>
+                </label>
+                <label class="size-anchor-option" title="左下">
+                  <input type="radio" name="canvasAnchor" value="bottom-left"><span>↙</span>
+                </label>
+                <label class="size-anchor-option" title="下">
+                  <input type="radio" name="canvasAnchor" value="bottom"><span>↓</span>
+                </label>
+                <label class="size-anchor-option" title="右下">
+                  <input type="radio" name="canvasAnchor" value="bottom-right"><span>↘</span>
+                </label>
+              </div>
+            </div>
           </fieldset>
           <p class="hint">南京錠で縦横比を固定できます。</p>
         </div>
@@ -231,7 +281,16 @@
             <label class="file-btn" for="importZoneInput">zone_map読込</label>
             <input id="importZoneInput" type="file" accept="application/json,.json" hidden>
           </div>
-          <p class="hint">陸を30圏で塗り→出力(海は自動割当)。未塗り陸があると出力エラー。</p>
+          <p class="hint">陸を地理圏で塗り→出力(海は自動割当)。未塗り陸があると出力エラー。</p>
+        </div>
+        <div class="field">
+          <label>区画ティアレイヤー(parcel_tier_map)</label>
+          <div class="row">
+            <button id="exportTierJsonBtn" type="button">parcel_tier_map出力</button>
+            <label class="file-btn" for="importTierInput">parcel_tier_map読込</label>
+            <input id="importTierInput" type="file" accept="application/json,.json" hidden>
+          </div>
+          <p class="hint">主要都市の周辺だけを大区画帯(CR9/RG4)で塗る。未塗り=通常の1px販売。全面を塗る必要はない。</p>
         </div>
         <div class="field">
           <label>プロジェクト保存(レイヤー1+2セット)</label>
@@ -251,12 +310,20 @@
           </div>
           <p class="hint warn-hint">マップ全体を海で埋めます。サイズは変わりません。実行前に確認ダイアログが出ます。</p>
         </div>
+        <div class="field">
+          <label>レイヤー2のクリア</label>
+          <div class="row">
+            <button id="clearZoneMapBtn" class="danger-btn" type="button">レイヤー2(地理圏)のみクリア</button>
+          </div>
+          <p class="hint warn-hint">レイヤー2(地理圏)の塗りだけをすべて未塗りに戻します。レイヤー1(バイオーム)は変更しません。実行前に確認ダイアログが出ます。</p>
+        </div>
       </section>
 
       <section id="toolsTab" class="panel">
         <div class="field">
           <label for="zoomRange">ズーム <span id="zoomLabel">4x</span></label>
-          <input id="zoomRange" type="range" min="1" max="32" value="4">
+          <!-- value はズーム倍率ではなく ZOOM_LEVELS のインデックス (0=0.25x, 3=1x, 6=4x) -->
+          <input id="zoomRange" type="range" min="0" max="34" value="6">
         </div>
         <div class="field">
           <label class="checkbox-label" for="showGridToggle">
@@ -297,6 +364,17 @@
     </aside>
   </div>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <div id="coordModal" class="coord-modal" hidden>
+    <div class="coord-modal-panel">
+      <div class="coord-modal-head">
+        <strong id="coordModalTitle">座標一覧</strong>
+        <button id="coordModalClose" type="button" title="閉じる">×</button>
+      </div>
+      <p class="coord-modal-hint">クリックでその座標へ移動します（マーカー表示）。</p>
+      <div id="coordModalList" class="coord-modal-list"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>

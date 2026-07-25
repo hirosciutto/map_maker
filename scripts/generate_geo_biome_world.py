@@ -24,6 +24,7 @@ LAKES = DATA / "ne/lakes/ne_10m_lakes.shp"
 GLACIERS = DATA / "ne/glaciated_areas/ne_10m_glaciated_areas.shp"
 VOLCANO_CSV = DATA / "volcano_db.csv"
 DEM = DATA / "dem/ETOPO_2022_v1_60s_N90W180_surface.tif"
+GEBCO_GREENLAND = DATA / "gebco/gebco_2026_greenland_025deg.npz"
 
 SOURCE_DOWNLOADS = {
     "countries": (
@@ -66,70 +67,82 @@ TIBETAN_GLACIER_TARGET_KM2 = 44_400.0
 
 
 BIOMES: dict[str, dict] = {
-    "TWN": {"name": "town", "jp": "セントラルシティ", "color": "#808080", "category": "hub", "elevation": 50, "temp": "temperate", "humidity": "mid", "relief": "flat"},
-    "PLN": {"name": "plains", "jp": "平原", "color": "#527e25", "category": "grassland", "elevation": 100, "temp": "temperate", "humidity": "mid", "relief": "flat"},
-    "MDW": {"name": "meadow", "jp": "花畑メドウ", "color": "#73b234", "category": "grassland", "elevation": 150, "temp": "temperate", "humidity": "mid", "relief": "flat"},
-    "SAV": {"name": "savanna", "jp": "サバンナ", "color": "#b8df90", "category": "grassland", "elevation": 250, "temp": "hot", "humidity": "dry", "relief": "flat"},
-    "SHR": {"name": "shrubland", "jp": "地中海性低木", "color": "#6c6a37", "category": "grassland", "elevation": 300, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
-    "STP": {"name": "steppe", "jp": "温帯ステップ", "color": "#76743d", "category": "grassland", "elevation": 400, "temp": "temperate", "humidity": "dry", "relief": "flat"},
-    "PLT": {"name": "plateau", "jp": "高原", "color": "#97954e", "category": "grassland", "elevation": 800, "temp": "temperate", "humidity": "mid", "relief": "rolling"},
-    "SVH": {"name": "highland_savanna", "jp": "高地サバンナ", "color": "#a8a657", "category": "grassland", "elevation": 1000, "temp": "hot", "humidity": "dry", "relief": "rolling"},
-    "HST": {"name": "highland_steppe", "jp": "高原ステップ", "color": "#b4b26e", "category": "grassland", "elevation": 1300, "temp": "cold", "humidity": "dry", "relief": "rolling"},
-    "SST": {"name": "subalpine_steppe", "jp": "亜高山ステップ", "color": "#cecda1", "category": "grassland", "elevation": 1900, "temp": "cold", "humidity": "dry", "relief": "rolling"},
-    "FOR": {"name": "forest", "jp": "森林", "color": "#2b5922", "category": "forest", "elevation": 200, "temp": "temperate", "humidity": "mid", "relief": "rolling"},
-    "WDH": {"name": "wooded_hills", "jp": "山林", "color": "#428934", "category": "forest", "elevation": 500, "temp": "temperate", "humidity": "mid", "relief": "rugged"},
-    "TGA": {"name": "taiga", "jp": "タイガ", "color": "#295b46", "category": "forest", "elevation": 600, "temp": "cold", "humidity": "mid", "relief": "rolling"},
-    "CTG": {"name": "cold_taiga", "jp": "寒冷タイガ", "color": "#3e896a", "category": "forest", "elevation": 900, "temp": "cold", "humidity": "mid", "relief": "rolling"},
-    "MFR": {"name": "montane_forest", "jp": "山地林", "color": "#88cd7a", "category": "forest", "elevation": 1100, "temp": "temperate", "humidity": "mid", "relief": "rugged"},
-    "SUB": {"name": "subalpine_forest", "jp": "亜高山林", "color": "#87c9ae", "category": "forest", "elevation": 1500, "temp": "cold", "humidity": "mid", "relief": "rugged"},
-    "JGL": {"name": "lowland_jungle", "jp": "平地ジャングル", "color": "#15653d", "category": "jungle", "elevation": 100, "temp": "hot", "humidity": "wet", "relief": "flat"},
-    "DRF": {"name": "dry_forest", "jp": "熱帯季節林", "color": "#197647", "category": "jungle", "elevation": 300, "temp": "hot", "humidity": "mid", "relief": "rolling"},
-    "DRU": {"name": "monsoon_upland", "jp": "丘陵季節林", "color": "#23a463", "category": "jungle", "elevation": 800, "temp": "hot", "humidity": "mid", "relief": "rolling"},
-    "MJG": {"name": "montane_jungle", "jp": "山地ジャングル", "color": "#25ad69", "category": "jungle", "elevation": 900, "temp": "hot", "humidity": "wet", "relief": "rugged"},
-    "RFM": {"name": "montane_rainforest", "jp": "中山ジャングル", "color": "#31d382", "category": "jungle", "elevation": 1400, "temp": "hot", "humidity": "wet", "relief": "rugged"},
-    "CLF": {"name": "cloud_forest", "jp": "雲霧林", "color": "#68dfa3", "category": "jungle", "elevation": 2000, "temp": "hot", "humidity": "wet", "relief": "rugged"},
-    "MSA": {"name": "mesa", "jp": "メサ", "color": "#9b4427", "category": "mountain", "elevation": 1000, "temp": "hot", "humidity": "dry", "relief": "rugged"},
-    "RPL": {"name": "rocky_plateau", "jp": "岩石高原", "color": "#b44f2d", "category": "mountain", "elevation": 1200, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
-    "VOL": {"name": "volcano", "jp": "火山", "color": "#d88164", "category": "mountain", "elevation": 1800, "temp": "hot", "humidity": "dry", "relief": "peak"},
-    "MTN": {"name": "mountain", "jp": "山岳", "color": "#2b2e31", "category": "mountain", "elevation": 2000, "temp": "cold", "humidity": "mid", "relief": "rugged"},
-    "ARK": {"name": "alpine_rock", "jp": "高山岩稜", "color": "#43474c", "category": "mountain", "elevation": 2800, "temp": "cold", "humidity": "mid", "relief": "rugged"},
-    "HRK": {"name": "high_rock", "jp": "高峰岩壁", "color": "#5b6167", "category": "mountain", "elevation": 3600, "temp": "cold", "humidity": "dry", "relief": "rugged"},
-    "ALG": {"name": "alpine_grassland", "jp": "高山草原", "color": "#5c663d", "category": "alpine", "elevation": 2500, "temp": "cold", "humidity": "mid", "relief": "rolling"},
-    "ALT": {"name": "alpine_tundra", "jp": "高山ツンドラ", "color": "#7e8c54", "category": "alpine", "elevation": 3000, "temp": "cold", "humidity": "dry", "relief": "rolling"},
-    "SNM": {"name": "snowy_mtn", "jp": "雪の山岳", "color": "#c4c7ca", "category": "alpine", "elevation": 3500, "temp": "cold", "humidity": "mid", "relief": "peak"},
-    "AFF": {"name": "alpine_fell", "jp": "高山荒原", "color": "#acb889", "category": "alpine", "elevation": 3800, "temp": "cold", "humidity": "dry", "relief": "rolling"},
-    "CHL": {"name": "cold_highland", "jp": "寒冷高原", "color": "#c1c9a6", "category": "alpine", "elevation": 4200, "temp": "cold", "humidity": "dry", "relief": "flat"},
-    "HMT": {"name": "high_mountain", "jp": "高山", "color": "#d1d4d6", "category": "alpine", "elevation": 4800, "temp": "cold", "humidity": "mid", "relief": "rugged"},
-    "PSN": {"name": "permanent_snow", "jp": "万年雪冠", "color": "#d6d9db", "category": "alpine", "elevation": 5500, "temp": "cold", "humidity": "wet", "relief": "peak"},
-    "XPK": {"name": "extreme_peak", "jp": "超高山峰", "color": "#e4e6e7", "category": "alpine", "elevation": 6800, "temp": "cold", "humidity": "dry", "relief": "peak"},
-    "HIM": {"name": "himalaya", "jp": "極高山・ヒマラヤ", "color": "#f4f5f5", "category": "alpine", "elevation": 8500, "temp": "cold", "humidity": "dry", "relief": "peak"},
-    "DEP": {"name": "depression", "jp": "海面下盆地", "color": "#be9c37", "category": "arid", "elevation": -200, "temp": "hot", "humidity": "dry", "relief": "flat"},
-    "DSR": {"name": "desert", "jp": "砂漠", "color": "#cdae51", "category": "arid", "elevation": 200, "temp": "hot", "humidity": "dry", "relief": "rolling"},
-    "THN": {"name": "thorn_scrub", "jp": "半乾燥低木", "color": "#d0b35d", "category": "arid", "elevation": 400, "temp": "hot", "humidity": "dry", "relief": "flat"},
-    "DPL": {"name": "dry_plateau", "jp": "乾燥高原", "color": "#dec98c", "category": "arid", "elevation": 1000, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
-    "CDS": {"name": "cold_desert", "jp": "寒冷砂漠", "color": "#7e6144", "category": "arid", "elevation": 1000, "temp": "cold", "humidity": "dry", "relief": "rolling"},
-    "HDS": {"name": "highland_desert", "jp": "高地砂漠", "color": "#e8dab0", "category": "arid", "elevation": 1500, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
-    "CDM": {"name": "montane_cold_desert", "jp": "山地寒冷砂漠", "color": "#b18f6d", "category": "arid", "elevation": 2200, "temp": "cold", "humidity": "dry", "relief": "rolling"},
-    "CDH": {"name": "high_cold_desert", "jp": "高地寒冷砂漠", "color": "#cdb7a2", "category": "arid", "elevation": 3200, "temp": "cold", "humidity": "dry", "relief": "flat"},
-    "SLT": {"name": "salt_flat", "jp": "塩原", "color": "#cdb8a2", "category": "arid", "elevation": 3600, "temp": "cold", "humidity": "dry", "relief": "flat"},
-    "PLR": {"name": "polar_desert", "jp": "極地砂漠", "color": "#91c5ca", "category": "frozen", "elevation": 100, "temp": "cold", "humidity": "dry", "relief": "flat"},
-    "SNW": {"name": "snowfield", "jp": "雪原", "color": "#94c7cc", "category": "frozen", "elevation": 300, "temp": "cold", "humidity": "mid", "relief": "flat"},
-    "TND": {"name": "tundra", "jp": "ツンドラ", "color": "#98c9cd", "category": "frozen", "elevation": 400, "temp": "cold", "humidity": "dry", "relief": "flat"},
-    "ICE": {"name": "ice_sheet", "jp": "氷床", "color": "#9bcbcf", "category": "frozen", "elevation": 500, "temp": "cold", "humidity": "wet", "relief": "flat"},
-    "IFD": {"name": "icefield", "jp": "氷原", "color": "#acd4d7", "category": "frozen", "elevation": 1200, "temp": "cold", "humidity": "wet", "relief": "rolling"},
-    "GLC": {"name": "glacier", "jp": "氷河", "color": "#a6b9c9", "category": "frozen", "elevation": 2000, "temp": "cold", "humidity": "wet", "relief": "rugged"},
-    "IDM": {"name": "ice_dome", "jp": "氷冠高原", "color": "#e3f1f2", "category": "frozen", "elevation": 3500, "temp": "cold", "humidity": "wet", "relief": "flat"},
-    "HGL": {"name": "high_glacier", "jp": "高地氷河", "color": "#ccd7e0", "category": "frozen", "elevation": 4500, "temp": "cold", "humidity": "wet", "relief": "rugged"},
-    "WET": {"name": "wetland", "jp": "湿地", "color": "#38756b", "category": "wetland", "elevation": 50, "temp": "temperate", "humidity": "wet", "relief": "flat"},
-    "MOR": {"name": "high_moor", "jp": "高層湿原", "color": "#9fd1c8", "category": "wetland", "elevation": 1200, "temp": "cold", "humidity": "wet", "relief": "flat"},
-    "TRN": {"name": "ocean_trench", "jp": "海溝", "color": "#102437", "category": "coastal", "elevation": -8000, "temp": "cold", "humidity": "wet", "relief": "rugged"},
-    "DPO": {"name": "deep_ocean", "jp": "深海", "color": "#1e4267", "category": "coastal", "elevation": -4000, "temp": "cold", "humidity": "wet", "relief": "rolling"},
-    "SHF": {"name": "shelf_sea", "jp": "浅海・大陸棚", "color": "#2c6196", "category": "coastal", "elevation": -100, "temp": "temperate", "humidity": "wet", "relief": "flat"},
-    "OCN": {"name": "ocean", "jp": "海", "color": "#3270ae", "category": "coastal", "elevation": 0, "temp": "temperate", "humidity": "wet", "relief": "flat"},
-    "MNG": {"name": "mangrove", "jp": "マングローブ", "color": "#356e65", "category": "coastal", "elevation": 0, "temp": "hot", "humidity": "wet", "relief": "flat"},
+    "TWN": {"name": "town", "jp": "セントラルシティ", "color": "#837e7d", "category": "hub", "elevation": 50, "temp": "temperate", "humidity": "mid", "relief": "flat"},
+    "PLN": {"name": "plains", "jp": "平原", "color": "#4f7d2a", "category": "grassland", "elevation": 100, "temp": "temperate", "humidity": "mid", "relief": "flat"},
+    "MDW": {"name": "meadow", "jp": "花畑メドウ", "color": "#6db92c", "category": "grassland", "elevation": 150, "temp": "temperate", "humidity": "mid", "relief": "flat"},
+    "SAV": {"name": "savanna", "jp": "サバンナ", "color": "#b6dc82", "category": "grassland", "elevation": 250, "temp": "hot", "humidity": "dry", "relief": "flat"},
+    "SHR": {"name": "shrubland", "jp": "硬葉低木地", "color": "#616034", "category": "grassland", "elevation": 300, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
+    "STP": {"name": "steppe", "jp": "温帯ステップ", "color": "#818147", "category": "grassland", "elevation": 400, "temp": "temperate", "humidity": "dry", "relief": "flat"},
+    "PLT": {"name": "plateau", "jp": "高原", "color": "#86873d", "category": "grassland", "elevation": 800, "temp": "temperate", "humidity": "mid", "relief": "rolling"},
+    "SVH": {"name": "highland_savanna", "jp": "高地サバンナ", "color": "#a1a45b", "category": "grassland", "elevation": 1000, "temp": "hot", "humidity": "dry", "relief": "rolling"},
+    "HST": {"name": "highland_steppe", "jp": "高原ステップ", "color": "#b0a766", "category": "grassland", "elevation": 1300, "temp": "cold", "humidity": "dry", "relief": "rolling"},
+    "SST": {"name": "subalpine_steppe", "jp": "亜高山ステップ", "color": "#d1cfb4", "category": "grassland", "elevation": 1900, "temp": "cold", "humidity": "dry", "relief": "rolling"},
+    "FOR": {"name": "forest", "jp": "森林", "color": "#386b2d", "category": "forest", "elevation": 200, "temp": "temperate", "humidity": "mid", "relief": "rolling"},
+    "WDH": {"name": "wooded_hills", "jp": "山林", "color": "#40842a", "category": "forest", "elevation": 500, "temp": "temperate", "humidity": "mid", "relief": "rugged"},
+    "TGA": {"name": "taiga", "jp": "タイガ", "color": "#204f3d", "category": "forest", "elevation": 600, "temp": "cold", "humidity": "mid", "relief": "rolling"},
+    "CTG": {"name": "cold_taiga", "jp": "寒冷タイガ", "color": "#286348", "category": "forest", "elevation": 900, "temp": "cold", "humidity": "mid", "relief": "rolling"},
+    "MFR": {"name": "montane_forest", "jp": "山地林", "color": "#8ed07f", "category": "forest", "elevation": 1100, "temp": "temperate", "humidity": "mid", "relief": "rugged"},
+    "SUB": {"name": "subalpine_forest", "jp": "亜高山林", "color": "#65a88e", "category": "forest", "elevation": 1500, "temp": "cold", "humidity": "mid", "relief": "rugged"},
+    "JGL": {"name": "lowland_jungle", "jp": "平地ジャングル", "color": "#116b44", "category": "jungle", "elevation": 100, "temp": "hot", "humidity": "wet", "relief": "flat"},
+    "DRF": {"name": "dry_forest", "jp": "熱帯季節林", "color": "#228650", "category": "jungle", "elevation": 300, "temp": "hot", "humidity": "mid", "relief": "rolling"},
+    "DRU": {"name": "monsoon_upland", "jp": "丘陵季節林", "color": "#1eb171", "category": "jungle", "elevation": 800, "temp": "hot", "humidity": "mid", "relief": "rolling"},
+    "MJG": {"name": "montane_jungle", "jp": "山地ジャングル", "color": "#1bb268", "category": "jungle", "elevation": 900, "temp": "hot", "humidity": "wet", "relief": "rugged"},
+    "RFM": {"name": "montane_rainforest", "jp": "中山ジャングル", "color": "#24ce74", "category": "jungle", "elevation": 1400, "temp": "hot", "humidity": "wet", "relief": "rugged"},
+    "CLF": {"name": "cloud_forest", "jp": "雲霧林", "color": "#6ce4a5", "category": "jungle", "elevation": 2000, "temp": "hot", "humidity": "wet", "relief": "rugged"},
+    "MSA": {"name": "mesa", "jp": "メサ", "color": "#a04e32", "category": "mountain", "elevation": 1000, "temp": "hot", "humidity": "dry", "relief": "rugged"},
+    "RPL": {"name": "rocky_plateau", "jp": "岩石高原", "color": "#c6542e", "category": "mountain", "elevation": 1200, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
+    "VOL": {"name": "volcano", "jp": "火山", "color": "#da7461", "category": "mountain", "elevation": 1800, "elevation_mode": "relative", "prominence": 1800, "temp": "hot", "humidity": "dry", "relief": "peak", "inherit": ["base_elevation", "climate_cover"]},
+    "MTN": {"name": "mountain", "jp": "山岳", "color": "#2e3236", "category": "mountain", "elevation": 2000, "temp": "cold", "humidity": "mid", "relief": "rugged"},
+    "ARK": {"name": "alpine_rock", "jp": "高山岩稜", "color": "#4c535c", "category": "mountain", "elevation": 2800, "temp": "cold", "humidity": "mid", "relief": "rugged"},
+    "HRK": {"name": "high_rock", "jp": "高峰岩壁", "color": "#545e6c", "category": "mountain", "elevation": 3600, "temp": "cold", "humidity": "dry", "relief": "rugged"},
+    "ALG": {"name": "alpine_grassland", "jp": "高山草原", "color": "#6b7847", "category": "alpine", "elevation": 2500, "temp": "cold", "humidity": "mid", "relief": "rolling"},
+    "ALT": {"name": "alpine_tundra", "jp": "高山ツンドラ", "color": "#818f4d", "category": "alpine", "elevation": 3000, "temp": "cold", "humidity": "dry", "relief": "rolling"},
+    "SNM": {"name": "snowy_mtn", "jp": "雪の山岳", "color": "#afb6bc", "category": "alpine", "elevation": 3500, "temp": "cold", "humidity": "mid", "relief": "peak"},
+    "AFF": {"name": "alpine_fell", "jp": "高山荒原", "color": "#b7c09c", "category": "alpine", "elevation": 3800, "temp": "cold", "humidity": "dry", "relief": "rolling"},
+    "CHL": {"name": "cold_highland", "jp": "寒冷高原", "color": "#c6d2a6", "category": "alpine", "elevation": 4200, "temp": "cold", "humidity": "dry", "relief": "flat"},
+    "HMT": {"name": "high_mountain", "jp": "高山", "color": "#bec4c9", "category": "alpine", "elevation": 4800, "temp": "cold", "humidity": "mid", "relief": "rugged"},
+    "PSN": {"name": "permanent_snow", "jp": "万年雪冠", "color": "#ced1d3", "category": "alpine", "elevation": 5500, "temp": "cold", "humidity": "wet", "relief": "peak"},
+    "XPK": {"name": "extreme_peak", "jp": "超高山峰", "color": "#dededf", "category": "alpine", "elevation": 6800, "temp": "cold", "humidity": "dry", "relief": "peak"},
+    "HIM": {"name": "himalaya", "jp": "極高山・ヒマラヤ", "color": "#f2f5f5", "category": "alpine", "elevation": 8500, "temp": "cold", "humidity": "dry", "relief": "peak"},
+    "DEP": {"name": "depression", "jp": "海面下盆地", "color": "#d4a93f", "category": "arid", "elevation": -200, "temp": "hot", "humidity": "dry", "relief": "flat"},
+    "DSR": {"name": "desert", "jp": "砂漠", "color": "#d4bd6b", "category": "arid", "elevation": 200, "temp": "hot", "humidity": "dry", "relief": "rolling"},
+    "THN": {"name": "thorn_scrub", "jp": "半乾燥低木", "color": "#dcbc5c", "category": "arid", "elevation": 400, "temp": "hot", "humidity": "dry", "relief": "flat"},
+    "DPL": {"name": "dry_plateau", "jp": "乾燥高原", "color": "#dac78e", "category": "arid", "elevation": 1000, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
+    "CDS": {"name": "cold_desert", "jp": "寒冷砂漠", "color": "#966a4a", "category": "arid", "elevation": 1000, "temp": "cold", "humidity": "dry", "relief": "rolling"},
+    "HDS": {"name": "highland_desert", "jp": "高地砂漠", "color": "#f2e9c5", "category": "arid", "elevation": 1500, "temp": "temperate", "humidity": "dry", "relief": "rolling"},
+    "CDM": {"name": "montane_cold_desert", "jp": "山地寒冷砂漠", "color": "#ac9276", "category": "arid", "elevation": 2200, "temp": "cold", "humidity": "dry", "relief": "rolling"},
+    "CDH": {"name": "high_cold_desert", "jp": "高地寒冷砂漠", "color": "#d1c4b9", "category": "arid", "elevation": 3200, "temp": "cold", "humidity": "dry", "relief": "flat"},
+    "SLT": {"name": "salt_flat", "jp": "塩原", "color": "#ccb396", "category": "arid", "elevation": 3600, "temp": "cold", "humidity": "dry", "relief": "flat", "inherit": ["elevation"]},
+    "PLR": {"name": "polar_desert", "jp": "極地砂漠", "color": "#92bfa9", "category": "frozen", "elevation": 100, "temp": "cold", "humidity": "dry", "relief": "flat"},
+    "SNW": {"name": "snowfield", "jp": "雪原", "color": "#a7cfba", "category": "frozen", "elevation": 300, "temp": "cold", "humidity": "mid", "relief": "flat"},
+    "TND": {"name": "tundra", "jp": "ツンドラ", "color": "#709d89", "category": "frozen", "elevation": 400, "temp": "cold", "humidity": "dry", "relief": "flat"},
+    "ISH": {"name": "ice_shelf", "jp": "棚氷", "color": "#4ca9ca", "category": "coastal", "elevation": 50, "surface_elevation": 50, "bed_elevation": -600, "ice_thickness": 450, "temp": "cold", "humidity": "wet", "relief": "flat", "surface_relief": "flat", "bed_relief": "rolling", "ice_grounding": "floating"},
+    "ICE": {"name": "ice_sheet", "jp": "低地氷床", "color": "#7ec3d9", "category": "frozen", "elevation": 500, "surface_elevation": 500, "bed_elevation": 0, "ice_thickness": 500, "temp": "cold", "humidity": "wet", "relief": "flat", "surface_relief": "flat", "bed_relief": "flat", "ice_grounding": "grounded"},
+    "IFD": {"name": "icefield", "jp": "高原氷原", "color": "#7fb9da", "category": "frozen", "elevation": 1200, "surface_elevation": 1200, "bed_elevation": 500, "ice_thickness": 700, "temp": "cold", "humidity": "wet", "relief": "rolling", "surface_relief": "rolling", "bed_relief": "rolling", "ice_grounding": "grounded"},
+    "BIC": {"name": "basin_ice_sheet", "jp": "海面下盆地氷床", "color": "#97c7d7", "category": "frozen", "elevation": 1800, "surface_elevation": 1800, "bed_elevation": -700, "ice_thickness": 2500, "temp": "cold", "humidity": "wet", "relief": "flat", "surface_relief": "flat", "bed_relief": "rolling", "ice_grounding": "grounded"},
+    "GLC": {"name": "glacier", "jp": "山岳氷河", "color": "#9bacbf", "category": "frozen", "elevation": 2000, "surface_elevation": 2000, "bed_elevation": 1200, "ice_thickness": 800, "temp": "cold", "humidity": "wet", "relief": "rugged", "surface_relief": "rugged", "bed_relief": "rugged", "ice_grounding": "grounded"},
+    "BMI": {"name": "buried_mountain_ice", "jp": "埋没山地氷床", "color": "#aad3e7", "category": "frozen", "elevation": 2500, "surface_elevation": 2500, "bed_elevation": 500, "ice_thickness": 2000, "temp": "cold", "humidity": "wet", "relief": "rolling", "surface_relief": "rolling", "bed_relief": "rugged", "ice_grounding": "grounded"},
+    "IDM": {"name": "ice_dome", "jp": "氷冠高原", "color": "#c8e3ee", "category": "frozen", "elevation": 3500, "surface_elevation": 3500, "bed_elevation": 500, "ice_thickness": 3000, "temp": "cold", "humidity": "wet", "relief": "flat", "surface_relief": "flat", "bed_relief": "rolling", "ice_grounding": "grounded"},
+    "HGL": {"name": "high_glacier", "jp": "高地氷河", "color": "#b4c8d6", "category": "frozen", "elevation": 4500, "surface_elevation": 4500, "bed_elevation": 3800, "ice_thickness": 700, "temp": "cold", "humidity": "wet", "relief": "rugged", "surface_relief": "rugged", "bed_relief": "rugged", "ice_grounding": "grounded"},
+    "WET": {"name": "wetland", "jp": "湿地", "color": "#428376", "category": "wetland", "elevation": 50, "temp": "temperate", "humidity": "wet", "relief": "flat"},
+    "MOR": {"name": "high_moor", "jp": "高層湿原", "color": "#8ac8c1", "category": "wetland", "elevation": 1200, "temp": "cold", "humidity": "wet", "relief": "flat"},
+    "LAK": {"name": "lake", "jp": "湖", "color": "#3094b8", "category": "inland_water", "elevation": 100, "temp": "temperate", "humidity": "wet", "relief": "flat", "inherit": ["elevation"]},
+    "SLK": {"name": "saline_lake", "jp": "塩湖", "color": "#5b8495", "category": "inland_water", "elevation": 0, "temp": "temperate", "humidity": "dry", "relief": "flat", "inherit": ["elevation"]},
+    "TRN": {"name": "ocean_trench", "jp": "海溝", "color": "#152b40", "category": "coastal", "elevation": -8000, "temp": "cold", "humidity": "wet", "relief": "rugged"},
+    "DPO": {"name": "deep_ocean", "jp": "深海", "color": "#1b3a67", "category": "coastal", "elevation": -4000, "temp": "cold", "humidity": "wet", "relief": "rolling"},
+    "SHF": {"name": "shelf_sea", "jp": "浅海・大陸棚", "color": "#1a4b74", "category": "coastal", "elevation": -100, "temp": "temperate", "humidity": "wet", "relief": "flat"},
+    "OCN": {"name": "ocean", "jp": "海", "color": "#3873a8", "category": "coastal", "elevation": 0, "temp": "temperate", "humidity": "wet", "relief": "flat"},
+    "MNG": {"name": "mangrove", "jp": "マングローブ", "color": "#3d706c", "category": "coastal", "elevation": 0, "temp": "hot", "humidity": "wet", "relief": "flat"},
     "BCH": {"name": "beach", "jp": "浜", "color": "#ffe1b2", "category": "coastal", "elevation": 5, "temp": "temperate", "humidity": "wet", "relief": "flat"},
-    "ISL": {"name": "tropic_isle", "jp": "南国の島", "color": "#ebe547", "category": "coastal", "elevation": 20, "temp": "hot", "humidity": "wet", "relief": "rolling"},
 }
+
+for biome in BIOMES.values():
+    biome.setdefault("surface_elevation", biome["elevation"])
+    biome.setdefault("bed_elevation", biome["elevation"])
+    biome.setdefault("ice_thickness", 0)
+    biome.setdefault("surface_relief", biome["relief"])
+    biome.setdefault("bed_relief", biome["relief"])
+    biome.setdefault("ice_grounding", "none")
 
 RGB = {
     code: tuple(int(biome["color"].lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
@@ -158,6 +171,17 @@ def ensure_source_data() -> None:
         run_curl(ETOPO_URL, DEM, resume=True)
     if not VOLCANO_CSV.exists() or VOLCANO_CSV.stat().st_size < 10_000:
         run_curl(VOLCANO_WFS_URL, VOLCANO_CSV)
+    if not GEBCO_GREENLAND.exists():
+        subprocess.run(
+            [
+                "python3",
+                str(Path(__file__).with_name("fetch_gebco_greenland.py")),
+                "--direct",
+                "--workers",
+                "48",
+            ],
+            check=True,
+        )
 
 
 RECIPE_MONITORS: list[dict] = [
@@ -1047,12 +1071,13 @@ def apply_dem_and_recipes(codes: np.ndarray, land_mask: Image.Image, dem: np.nda
 def add_glaciers_and_lakes(codes: np.ndarray, land_mask: Image.Image, dem: np.ndarray) -> None:
     img = image_from_code_array(codes)
     draw_polygons(img, GLACIERS, "GLC", max_scalerank=7)
-    # Large lakes/inland seas are water, but still mapped as OCN; shelf/deep are only ocean.
-    draw_polygons(img, LAKES, "OCN", max_scalerank=6)
+    # Natural Earth の湖ポリゴンは海洋コードへ混ぜず、まず淡水湖として描く。
+    # 塩湖は下の地理監査bboxで湖セルだけを上書きする。
+    draw_polygons(img, LAKES, "LAK", max_scalerank=6)
     updated = code_array_from_image(img)
     land = np.array(land_mask) > 0
     glacier = np.isin(updated, ["GLC"])
-    water = np.isin(updated, ["OCN"]) & land
+    lake = np.isin(updated, ["LAK"]) & land
     yy = np.arange(codes.shape[0])[:, None]
     lat = 90 - (yy + 0.5) / codes.shape[0] * 180
     filled_dem = np.where(np.isfinite(dem), dem, 0)
@@ -1076,13 +1101,196 @@ def add_glaciers_and_lakes(codes: np.ndarray, land_mask: Image.Image, dem: np.nd
     codes[snowy_polar] = "SNM"
     codes[high_nonpolar] = "HGL"
     codes[ordinary_nonpolar] = "GLC"
-    codes[water] = "OCN"
+    codes[lake] = "LAK"
+    # 大きな閉鎖塩湖。矩形全体ではなく Natural Earth の湖セルとの積だけを
+    # SLK にするため、海岸線・周辺陸地を塗り潰さない。
+    saline_lake_regions = [
+        [(46.0, 36.0), (55.5, 36.0), (55.5, 47.5), (46.0, 47.5)],   # カスピ海
+        [(58.0, 43.0), (62.5, 43.0), (62.5, 47.5), (58.0, 47.5)],   # アラル海
+        [(-113.5, 39.5), (-111.0, 39.5), (-111.0, 42.5), (-113.5, 42.5)],  # グレートソルト湖
+        [(34.9, 30.8), (35.8, 30.8), (35.8, 32.1), (34.9, 32.1)],   # 死海
+        [(44.5, 36.5), (46.5, 36.5), (46.5, 38.8), (44.5, 38.8)],   # ウルミア湖
+        [(73.0, 44.0), (80.5, 44.0), (80.5, 47.5), (73.0, 47.5)],   # バルハシ湖
+        [(75.0, 42.0), (79.0, 42.0), (79.0, 43.5), (75.0, 43.5)],   # イシク・クル湖
+        [(42.0, 38.0), (44.0, 38.0), (44.0, 39.2), (42.0, 39.2)],   # ヴァン湖
+    ]
+    for polygon in saline_lake_regions:
+        codes[lake & polygon_mask(codes.shape[1], codes.shape[0], polygon)] = "SLK"
     naturalize_raster_steps(
         codes,
         land,
-        {"PLR", "SNW", "TND", "ICE", "IFD", "GLC", "IDM", "SNM", "HGL"},
+        {"PLR", "SNW", "TND", "ISH", "ICE", "IFD", "BIC", "GLC", "BMI", "IDM", "SNM", "HGL"},
         20260715,
     )
+
+
+def classify_global_missing_biomes(codes: np.ndarray, land_mask: Image.Image, dem: np.ndarray) -> None:
+    """Assign real-world representatives for palette biomes omitted by source ecoregions."""
+    land = np.array(land_mask) > 0
+    height, width = codes.shape
+    elev = np.where(np.isfinite(dem), dem, 0)
+    fine_relief = ndimage.maximum_filter(elev, size=3, mode="nearest") - ndimage.minimum_filter(
+        elev, size=3, mode="nearest"
+    )
+
+    # PLN is a low-relief open plain, not a synonym for every temperate grassland.
+    # Restrict it to named lowland systems where broad agricultural/open terrain
+    # dominates, while retaining drier steppe around their margins.
+    plain_regions = [
+        ([(-101, 49), (-91, 49), (-90, 29), (-98, 27), (-103, 34)], {"STP", "SAV", "PLN"}),  # central Great Plains
+        ([(-65, -29), (-56, -27), (-52, -35), (-58, -39), (-66, -37)], {"STP", "SAV", "PLN"}),  # Pampas
+        ([(-5, 44), (15, 44), (16, 54), (5, 56), (-5, 51)], {"STP", "PLN"}),  # France / North European Plain
+        ([(16, 44), (42, 45), (45, 55), (25, 57), (16, 53)], {"STP", "PLN"}),  # East European Plain
+        ([(112, 32), (122, 32), (121, 41), (114, 41)], {"STP", "SAV", "PLN"}),  # North China Plain
+        ([(73, 22), (91, 21), (91, 29), (79, 31), (73, 28)], {"STP", "SAV", "PLN"}),  # Indo-Gangetic Plain
+    ]
+    plain_candidates = land & (elev >= -50) & (elev <= 650) & (fine_relief <= 550)
+    for polygon, allowed_codes in plain_regions:
+        region = polygon_mask(width, height, polygon, blur=0.7)
+        candidates = plain_candidates & np.isin(codes, list(allowed_codes))
+        codes[region & candidates] = "PLN"
+
+    # Large, geographically named salt flats. Their true areas are resolvable at
+    # 1440x720, so they must not disappear merely because the ecoregion source
+    # classifies the surrounding basin as desert.
+    salt_regions = [
+        [(-68.1, -19.4), (-65.7, -19.4), (-65.5, -21.5), (-68.0, -21.7)],  # Uyuni/Coipasa
+        [(-69.8, -22.3), (-68.0, -22.3), (-67.8, -24.6), (-69.6, -24.6)],  # Atacama salars
+        [(-114.2, 42.2), (-111.0, 42.2), (-111.0, 39.0), (-114.4, 39.0)],  # Great Salt/Bonneville
+        [(20.0, -18.2), (26.5, -18.2), (26.5, -22.7), (20.0, -22.7)],  # Makgadikgadi/Etosha belt
+        [(53.0, 36.0), (61.5, 36.0), (61.5, 32.0), (53.0, 32.0)],  # Iranian salt basins
+        [(88.0, 39.5), (96.5, 39.5), (97.0, 35.0), (89.0, 35.0)],  # Tarim/Qaidam salt basins
+    ]
+    salt_candidates = land & (fine_relief <= 650) & np.isin(
+        codes, ["DSR", "CDS", "HDS", "CDM", "CDH", "DPL", "RPL", "DEP"]
+    )
+    for polygon in salt_regions:
+        region = polygon_mask(width, height, polygon, blur=0.25)
+        region_candidates = region & salt_candidates
+        if np.any(region_candidates):
+            # Keep salt flats as basin patches rather than filling each broad
+            # geographic envelope uniformly.
+            distance = ndimage.distance_transform_edt(region_candidates)
+            threshold = max(1.0, float(np.quantile(distance[region_candidates], 0.55)))
+            codes[region_candidates & (distance >= threshold)] = "SLT"
+
+    # SNW represents broad vegetated/seasonal snow plains, distinct from bare
+    # polar desert, tundra and permanent glacial ice.
+    snow_regions = [
+        [(8, 75), (35, 75), (36, 82), (8, 82)],  # Svalbard
+        [(-92, 67), (-60, 67), (-58, 78), (-88, 82)],  # Canadian Arctic islands
+        [(45, 69), (105, 69), (110, 78), (50, 81)],  # Arctic Russia islands/coasts
+    ]
+    snow_candidates = land & (elev < 900) & np.isin(codes, ["PLR", "TND", "CTG"])
+    for polygon in snow_regions:
+        region = polygon_mask(width, height, polygon, blur=0.5)
+        candidates = region & snow_candidates
+        if np.any(candidates):
+            noise = ndimage.gaussian_filter(
+                np.random.default_rng(20260719).random(codes.shape), sigma=(2.0, 4.0), mode="wrap"
+            )
+            cutoff = float(np.quantile(noise[candidates], 0.58))
+            codes[candidates & (noise >= cutoff)] = "SNW"
+
+    # Ice-sheet substrate classes. ETOPO surface elevation cannot reveal the
+    # buried bed directly, so these masks follow established major subglacial
+    # provinces and only reclassify cells already identified as permanent ice.
+    ice = np.isin(codes, ["ICE", "IFD", "GLC", "IDM"])
+    basin_regions = [
+        [(-155, -73), (-65, -72), (-62, -86), (-145, -86)],  # West Antarctic basins
+    ]
+    buried_mountain_regions = [
+        [(45, -72), (120, -71), (125, -87), (35, -87)],  # East Antarctic/Gamburtsev province
+        [(-170, -78), (-135, -72), (-100, -82), (-150, -88)],  # Transantarctic buried relief
+    ]
+    ice_distance = ndimage.distance_transform_edt(ice)
+    for polygon in basin_regions:
+        region = polygon_mask(width, height, polygon, blur=0.7)
+        basin = region & ice & (elev >= 900) & (elev <= 2600) & (ice_distance >= 4)
+        codes[basin] = "BIC"
+    for polygon in buried_mountain_regions:
+        region = polygon_mask(width, height, polygon, blur=0.7)
+        codes[region & ice & (elev >= 1400)] = "BMI"
+
+    # Ross and Ronne-Filchner are the two largest Antarctic shelves. They are
+    # floating ice, so assignment may legitimately occupy the coastline mask or
+    # immediately adjacent ocean cells.
+    shelf_regions = [
+        [(158, -76), (180, -75), (180, -86), (160, -86)],
+        [(-180, -75), (-150, -75), (-145, -86), (-180, -86)],
+        [(-86, -73), (-25, -74), (-30, -84), (-78, -84)],
+    ]
+    polar_sea = ~land & np.isin(codes, ["SHF", "OCN"])
+    for polygon in shelf_regions:
+        region = polygon_mask(width, height, polygon, blur=0.4)
+        codes[region & polar_sea] = "ISH"
+
+
+def apply_greenland_ice_data(codes: np.ndarray, land_mask: Image.Image) -> dict[str, int | str]:
+    """Replace only Greenland ice cells using GEBCO surface and sub-ice elevations."""
+    if not GEBCO_GREENLAND.exists():
+        raise FileNotFoundError(
+            f"Greenland source data is missing: {GEBCO_GREENLAND}. "
+            "Run scripts/fetch_gebco_greenland.py first."
+        )
+
+    source = np.load(GEBCO_GREENLAND)
+    surface_source = source["surface"]
+    bed_source = source["bed"]
+    west, south, east, north = (float(value) for value in source["bounds"])
+    height, width = codes.shape
+    yy, xx = np.indices(codes.shape)
+    longitude = -180.0 + (xx + 0.5) * (360.0 / width)
+    latitude = 90.0 - (yy + 0.5) * (180.0 / height)
+    inside = (longitude >= west) & (longitude < east) & (latitude >= south) & (latitude < north)
+    source_x = np.floor((longitude - west) / ((east - west) / surface_source.shape[1])).astype(int)
+    source_y = np.floor((north - latitude) / ((north - south) / surface_source.shape[0])).astype(int)
+    source_x = np.clip(source_x, 0, surface_source.shape[1] - 1)
+    source_y = np.clip(source_y, 0, surface_source.shape[0] - 1)
+    surface = np.full(codes.shape, np.nan, dtype=np.float32)
+    bed = np.full(codes.shape, np.nan, dtype=np.float32)
+    surface[inside] = surface_source[source_y[inside], source_x[inside]]
+    bed[inside] = bed_source[source_y[inside], source_x[inside]]
+    measured_ice = inside & np.isfinite(surface) & np.isfinite(bed) & ((surface - bed) >= 30)
+
+    valid = np.isfinite(surface)
+    _, nearest = ndimage.distance_transform_edt(~valid, return_indices=True)
+    filled_surface = surface[tuple(nearest)]
+    filled_bed = bed[tuple(nearest)]
+    surface_relief = ndimage.maximum_filter(filled_surface, size=3, mode="nearest") - ndimage.minimum_filter(
+        filled_surface, size=3, mode="nearest"
+    )
+    bed_relief = ndimage.maximum_filter(filled_bed, size=3, mode="nearest") - ndimage.minimum_filter(
+        filled_bed, size=3, mode="nearest"
+    )
+    thickness = surface - bed
+    land = np.array(land_mask) > 0
+    grounded = measured_ice & land
+    floating = measured_ice & ~land
+
+    before = codes.copy()
+    codes[grounded] = "ICE"
+    codes[grounded & (surface >= 900)] = "IFD"
+    codes[grounded & ((surface_relief >= 450) | ((bed_relief >= 600) & (thickness < 1000)))] = "GLC"
+    codes[grounded & (bed >= 0) & (bed_relief >= 500) & (surface_relief <= 300) & (thickness >= 700)] = "BMI"
+    codes[grounded & (bed < 0) & (thickness >= 500)] = "BIC"
+    codes[grounded & (surface >= 2600) & (bed >= 0) & (surface_relief <= 350)] = "IDM"
+    codes[grounded & (surface >= 3000) & (surface_relief > 350)] = "HGL"
+    codes[floating] = "ISH"
+    naturalize_raster_steps(
+        codes,
+        measured_ice,
+        {"ISH", "ICE", "IFD", "BIC", "GLC", "BMI", "IDM", "HGL"},
+        20260721,
+    )
+
+    changed = inside & (codes != before)
+    return {
+        "source": str(source["source"]),
+        "measured_ice_px": int(measured_ice.sum()),
+        "changed_px": int(changed.sum()),
+        "outside_greenland_changed_px": int(((codes != before) & ~inside).sum()),
+    }
 
 
 def correct_landmark_biomes(
@@ -2333,7 +2541,7 @@ def sanitize_resized_beaches(codes: np.ndarray) -> np.ndarray:
                 if values:
                     replacement = Counter(values).most_common(1)[0][0]
                     break
-            result[y, x] = replacement or "ISL"
+            result[y, x] = replacement or "PLN"
 
     water = np.isin(result, list(water_codes))
     adjacent_water = ndimage.binary_dilation(water, structure=np.ones((3, 3)), iterations=1) & ~water
@@ -2363,7 +2571,7 @@ def compose_panel(img: Image.Image, counts: Counter[str], title: str) -> Image.I
     except Exception:
         title_font = font = small = ImageFont.load_default()
     draw.text((18, 14), title, fill=(18, 22, 28), font=title_font)
-    draw.text((18, 42), "Natural Earth + WWF Ecoregions + ETOPO DEM + §6 region recipes / fixed 3-letter 63-biome palette", fill=(60, 64, 70), font=small)
+    draw.text((18, 42), "Natural Earth + WWF Ecoregions + ETOPO DEM + §6 region recipes / fixed 3-letter 65-biome palette", fill=(60, 64, 70), font=small)
     start_y = img.height + 72
     col_w = panel_w // cols
     total = img.width * img.height
@@ -2377,7 +2585,7 @@ def compose_panel(img: Image.Image, counts: Counter[str], title: str) -> Image.I
     return out
 
 
-def render(width: int, height: int, json_size: tuple[int, int] | None = (512, 256)) -> dict[str, Path]:
+def render(width: int, height: int, json_size: tuple[int, int] | None = None) -> dict[str, Path]:
     ensure_source_data()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     land_mask = draw_shape_file_mask(COUNTRIES, width, height)
@@ -2407,6 +2615,7 @@ def render(width: int, height: int, json_size: tuple[int, int] | None = (512, 25
     # it applies the global rule and records the correction instead of failing on
     # an already-corrected cell.
     global_corrections.update(remaining_global)
+    classify_global_missing_biomes(codes, land_mask, dem)
 
     land = np.array(land_mask) > 0
     polar_edge = ndimage.binary_dilation(codes == "PLR", structure=np.ones((3, 3)), iterations=1)
@@ -2417,9 +2626,18 @@ def render(width: int, height: int, json_size: tuple[int, int] | None = (512, 25
     codes[taiga_transition] = "CTG"
     naturalize_raster_steps(
         codes,
-        land,
-        {"PLR", "SNW", "TND", "CTG", "TGA", "ICE", "IFD", "GLC", "IDM", "SNM", "HGL"},
+        land | (codes == "ISH"),
+        {
+            "PLR", "SNW", "TND", "CTG", "TGA", "ISH", "ICE", "IFD",
+            "BIC", "GLC", "BMI", "IDM", "SNM", "HGL",
+        },
         20260717,
+    )
+    naturalize_raster_steps(
+        codes,
+        land | (codes == "ISH"),
+        {"ISH", "ICE", "IFD", "BIC", "GLC", "BMI", "IDM"},
+        20260720,
     )
     naturalize_raster_steps(
         codes,
@@ -2433,8 +2651,10 @@ def render(width: int, height: int, json_size: tuple[int, int] | None = (512, 25
         20260716,
     )
     tibetan_glacier_report = enforce_tibetan_glacier_area(codes, land, dem)
+    greenland_ice_report = apply_greenland_ice_data(codes, land_mask)
+    codes[land & (codes == "ISH")] = "ICE"
     water = ~land
-    invalid_water = water & ~np.isin(codes, ["TRN", "SHF", "OCN", "DPO"])
+    invalid_water = water & ~np.isin(codes, ["TRN", "SHF", "OCN", "DPO", "ISH"])
     codes[invalid_water] = "OCN"
     final = image_from_code_array(codes)
     borders = draw_country_borders(final)
@@ -2469,6 +2689,7 @@ def render(width: int, height: int, json_size: tuple[int, int] | None = (512, 25
     beach_audit_path = OUT_DIR / f"geo_biome_world_beach_audit_{width}x{height}.md"
     shape_audit_path = OUT_DIR / f"geo_biome_world_shape_audit_{width}x{height}.md"
     tibetan_glacier_audit_path = OUT_DIR / f"geo_biome_world_tibetan_glacier_audit_{width}x{height}.md"
+    greenland_ice_audit_path = OUT_DIR / f"geo_biome_world_greenland_ice_audit_{width}x{height}.md"
     region_review_path = OUT_DIR / f"geo_biome_world_region_review_{width}x{height}.md"
     total = width * height
     stats_lines = [
@@ -2523,12 +2744,27 @@ def render(width: int, height: int, json_size: tuple[int, int] | None = (512, 25
         + "\n",
         encoding="utf-8",
     )
+    greenland_ice_audit_path.write_text(
+        "\n".join(
+            [
+                "# Greenland Ice Data Audit",
+                "",
+                f"- source: {greenland_ice_report['source']}",
+                f"- measured ice pixels: {greenland_ice_report['measured_ice_px']}",
+                f"- changed pixels: {greenland_ice_report['changed_px']}",
+                f"- changed outside Greenland: {greenland_ice_report['outside_greenland_changed_px']}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     outputs["stats"] = stats_path
     outputs["recipe_external"] = recipe_external_path
     outputs["mountain_audit"] = mountain_audit_path
     outputs["beach_audit"] = beach_audit_path
     outputs["shape_audit"] = shape_audit_path
     outputs["tibetan_glacier_audit"] = tibetan_glacier_audit_path
+    outputs["greenland_ice_audit"] = greenland_ice_audit_path
     outputs["region_review"] = region_review_path
     return outputs
 
@@ -2537,10 +2773,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--width", type=int, default=1440)
     parser.add_argument("--height", type=int, default=720)
-    parser.add_argument("--json-width", type=int, default=512)
-    parser.add_argument("--json-height", type=int, default=256)
+    parser.add_argument("--json-width", type=int)
+    parser.add_argument("--json-height", type=int)
     args = parser.parse_args()
-    outputs = render(args.width, args.height, (args.json_width, args.json_height))
+    json_width = args.json_width if args.json_width is not None else args.width
+    json_height = args.json_height if args.json_height is not None else args.height
+    outputs = render(args.width, args.height, (json_width, json_height))
     for key, path in outputs.items():
         print(f"{key}: {path}")
 
