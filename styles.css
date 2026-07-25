@@ -660,6 +660,11 @@ input[type="range"] {
   color: var(--text);
 }
 
+/* display 指定が hidden 属性に勝ってしまうため明示的に消す(レイヤー別のツール出し分け) */
+.tool-option[hidden] {
+  display: none;
+}
+
 .tool-option input {
   position: absolute;
   opacity: 0;

@@ -111,78 +111,100 @@ try {
   );
   assert.deepEqual(codes, ["CR9", "RG4"], `パレットが3値でない: ${codes}`);
 
-  // 1. 塗り(海の上でも塗れる = 沿岸都市を塗れる)
+  // 1. 塗りは整列ブロック単位(CR9 = 3×3、原点整列)。海の上でも塗れる = 沿岸都市を塗れる
   await page.locator('.palette-row[data-code="CR9"]').click();
-  await page.locator('[data-brush-size="1"]').click();
-  await paintAt(page, 4, 4);
-  assert.equal(await tierAt(page, 4, 4), "CR9");
-  assert.equal(await tierAt(page, 5, 4), "___");
+  await paintAt(page, 4, 4); // (3,3)-(5,5) のブロックに吸着する
+  for (const [x, y] of [[3, 3], [5, 3], [3, 5], [5, 5], [4, 4]]) {
+    assert.equal(await tierAt(page, x, y), "CR9", `ブロックが欠けている: ${x},${y}`);
+  }
+  assert.equal(await tierAt(page, 2, 2), "___", "ブロック外へはみ出している");
+  assert.equal(await tierAt(page, 6, 6), "___", "ブロック外へはみ出している");
 
-  // 2. 未塗り領域の塗りつぶし(バイオーム境界に縛られない)
+  // 2. ペンサイズは選べない(ティアが塗り単位を決める)
+  assert.equal(
+    await page.locator('[data-brush-size="12"]').isDisabled(),
+    true,
+    "レイヤー3でペンサイズが選べてしまう",
+  );
+  assert.equal(await page.locator("#brushSizeLabel").textContent(), "9 (3×3) 固定 / CR9");
+
+  // 3. 重ね塗り不可: 既存ブロックに重なる塗りは一切通らない
   await page.locator('.palette-row[data-code="RG4"]').click();
-  await setTool("fill");
-  await paintAt(page, 5, 4);
-  assert.equal(await tierAt(page, 5, 4), "RG4");
-  assert.equal(await tierAt(page, 40, 30), "RG4", "塗りつぶしが全体に届いていない");
-  assert.equal(await tierAt(page, 4, 4), "CR9", "塗りつぶしが既存のティアを侵食した");
+  assert.equal(await page.locator("#brushSizeLabel").textContent(), "4 (2×2) 固定 / RG4");
+  await paintAt(page, 4, 4); // CR9 ブロックの内側 → 拒否
+  assert.equal(await tierAt(page, 4, 4), "CR9", "重ね塗りできてしまった");
+  await paintAt(page, 5, 2); // (4,2)-(5,3) は (5,3) が CR9 と重なる → ブロックごと拒否
+  assert.equal(await tierAt(page, 4, 2), "___", "一部が重なるブロックが置けてしまった");
 
-  // 3. Undo で塗りつぶし前へ戻る(レイヤー3のスナップショット)
+  // 4. 空いている場所には置ける。Undo で戻る
+  await paintAt(page, 9, 9); // (8,8)-(9,9)
+  assert.equal(await tierAt(page, 8, 8), "RG4");
   await page.keyboard.press("Control+z");
-  assert.equal(await tierAt(page, 40, 30), "___");
-  assert.equal(await tierAt(page, 4, 4), "CR9");
+  assert.equal(await tierAt(page, 8, 8), "___", "Undo で戻らない");
 
-  // 4. ブラシ型消しゴム
-  await setTool("zone-erase");
+  // 5. 消せるのはマジック消しゴムだけ(ブラシ型消しゴムは出さない)
+  assert.equal(
+    await page.locator('.tool-option:has(input[value="zone-erase"])').isHidden(),
+    true,
+    "レイヤー3にブラシ型消しゴムが出ている",
+  );
+  assert.equal(
+    await page.locator('.tool-option:has(input[value="fill"])').isHidden(),
+    true,
+    "レイヤー3に塗りつぶしが出ている",
+  );
+  await setTool("zone-magic-erase");
   await paintAt(page, 4, 4);
-  assert.equal(await tierAt(page, 4, 4), "___");
-
-  // 5. レイヤー1(バイオーム)の塗りはレイヤー3を消さない
+  for (const [x, y] of [[3, 3], [5, 5], [4, 4]]) {
+    assert.equal(await tierAt(page, x, y), "___", `都市が消えていない: ${x},${y}`);
+  }
   await setTool("paint");
   await page.locator('.palette-row[data-code="CR9"]').click();
-  await paintAt(page, 7, 7);
-  assert.equal(await tierAt(page, 7, 7), "CR9");
+  await paintAt(page, 4, 4); // 以降の永続化テスト用に置き直す
+
+  // 6. レイヤー1(バイオーム)の塗りはレイヤー3を消さない
   await page.locator("#layerBiomeBtn").click();
   await page.locator('.palette-row[data-code="PLN"]').click();
-  await paintAt(page, 7, 7);
-  assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(7, 7)), "PLN");
+  await paintAt(page, 4, 4);
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(4, 4)), "PLN");
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 7, 7), "CR9", "レイヤー1の塗りでティアが消えた");
+  assert.equal(await tierAt(page, 4, 4), "CR9", "レイヤー1の塗りでティアが消えた");
 
-  // 6. タブを増やして戻ってもティアが保たれる(DOCUMENT_STATE_KEYS)
+  // 7. タブを増やして戻ってもティアが保たれる(DOCUMENT_STATE_KEYS)
   await page.getByRole("button", { name: "新しいマップ" }).click();
   await page.waitForTimeout(200);
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 7, 7), "___", "新規タブにティアが漏れている");
+  assert.equal(await tierAt(page, 4, 4), "___", "新規タブにティアが漏れている");
   await page.locator(".document-tab").first().click();
   await page.waitForTimeout(200);
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 7, 7), "CR9", "タブを戻したらティアが消えた");
+  assert.equal(await tierAt(page, 4, 4), "CR9", "タブを戻したらティアが消えた");
 
-  // 7. リロードしても復元される(autosave 経路)
+  // 8. リロードしても復元される(autosave 経路)
   await page.waitForTimeout(700); // autosave のデバウンス待ち
   await page.reload();
   await page.waitForFunction(() => window.__mapMakerTest?.ready);
   assert.equal(await page.evaluate(() => window.__mapMakerTest.getLayer()), "tier");
-  assert.equal(await tierAt(page, 7, 7), "CR9", "リロードでティアが失われた");
+  assert.equal(await tierAt(page, 4, 4), "CR9", "リロードでティアが失われた");
 
-  // 8. .blmap の往復: tier を書き出し、読み戻せる
+  // 9. .blmap の往復: tier を書き出し、読み戻せる
   const blmap = JSON.parse(await page.evaluate(() => window.__mapMakerTest.mapSetJson()));
   assert.equal(blmap.tier?.scheme, "parcel-tier-v1");
   assert.equal(blmap.tier.rows.length, blmap.height);
-  assert.equal(blmap.tier.rows[7].slice(7 * 3, 7 * 3 + 3), "CR9");
+  assert.equal(blmap.tier.rows[4].slice(4 * 3, 4 * 3 + 3), "CR9");
 
   await page.evaluate((text) => window.__mapMakerTest.loadMapSetJson(text), JSON.stringify(blmap));
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 7, 7), "CR9", ".blmap 往復でティアが失われた");
+  assert.equal(await tierAt(page, 4, 4), "CR9", ".blmap 往復でティアが失われた");
 
-  // 9. tier を持たない旧 .blmap も従来どおり開ける(後方互換)
+  // 10. tier を持たない旧 .blmap も従来どおり開ける(後方互換)
   const legacy = { ...blmap };
   delete legacy.tier;
   await page.evaluate((text) => window.__mapMakerTest.loadMapSetJson(text), JSON.stringify(legacy));
   await page.locator("#layerTierBtn").click();
-  assert.equal(await tierAt(page, 7, 7), "___", "tier 無し .blmap の読込で未塗りにならない");
+  assert.equal(await tierAt(page, 4, 4), "___", "tier 無し .blmap の読込で未塗りにならない");
   assert.equal(
-    await page.evaluate(() => window.__mapMakerTest.getCell(7, 7)),
+    await page.evaluate(() => window.__mapMakerTest.getCell(4, 4)),
     "PLN",
     "tier 無し .blmap でレイヤー1が壊れた",
   );
