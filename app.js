@@ -270,10 +270,15 @@ for (const set of Object.values(COV.zok)) {
 // 実際の区画タイリングは blockland/tools/gen_parcels.py が生成する(本ツールは帯を指定するだけ)。
 const TIER_UNPAINTED = "___";
 const TIER_SCHEME = "parcel-tier-v1";
+// align = 整列の刻み(アンカーは rx % align == 0)、span = 外接矩形の一辺、
+// cut = 外接矩形から除くセル。C12 は 4×4 の四隅を除いた12リージョン(design §21.2 v3.15)。
 const PARCEL_TIERS = [
-  // side = 区画の一辺(px)。塗りは常にこの正方形ブロック単位で、世界原点に整列する。
-  { code: "C09", jp: "大都市中心部(9px帯)", color: "#d81b60", group: "区画ティア", side: 3 },
-  { code: "C04", jp: "大都市外縁(4px帯)", color: "#fb8c00", group: "区画ティア", side: 2 },
+  { code: "C12", jp: "超大都市中心部(12px帯)", color: "#8e24aa", group: "区画ティア",
+    align: 4, span: 4, regions: 12, cutCorners: true },
+  { code: "C09", jp: "大都市中心部(9px帯)", color: "#d81b60", group: "区画ティア",
+    align: 3, span: 3, regions: 9, cutCorners: false },
+  { code: "C04", jp: "大都市外縁(4px帯)", color: "#fb8c00", group: "区画ティア",
+    align: 2, span: 2, regions: 4, cutCorners: false },
 ];
 const tierByCode = new Map(PARCEL_TIERS.map((tier) => [tier.code, tier]));
 
@@ -1375,8 +1380,7 @@ function updateInfo() {
     ? `選択: ${selectedCode} ${selected.jp}`
     : `選択: ${selectedCode ?? "-"}`;
   if (isTierLayer()) {
-    const side = activeTierSide();
-    els.brushSizeLabel.textContent = `${side * side} (${side}×${side}) 固定 / ${state.selectedTierCode}`;
+    els.brushSizeLabel.textContent = `${tierStampLabel()} 固定 / ${state.selectedTierCode}`;
   } else {
     const shape = getBrushShape(state.brushSize);
     els.brushSizeLabel.textContent = `${state.brushSize} (${shape.label})`;
@@ -2820,17 +2824,8 @@ function updateBrushCursor(point) {
       hideBrushCursor();
       return;
     }
-    const side = activeTierSide();
-    const cells = tierBlockCells(point.x, point.y, side);
-    if (!cells.length) {
-      hideBrushCursor();
-      return;
-    }
-    brushCursor.hidden = false;
-    brushCursor.style.width = `${side * state.zoom}px`;
-    brushCursor.style.height = `${side * state.zoom}px`;
-    brushCursor.style.left = `${CANVAS_INSET + cells[0].x * state.zoom}px`;
-    brushCursor.style.top = `${CANVAS_INSET + cells[0].y * state.zoom}px`;
+    hideBrushCursor(); // C12 は非正方形なのでガイドキャンバスに実セルを描く
+    renderGuide();
     return;
   }
   if (state.optionKeyHeld || !isBrushTool || state.brushSize === 1) {
@@ -2863,11 +2858,19 @@ function renderBrushCursor() {
   if (!state.lastCanvasPoint || state.replacePreviewActive || state.optionKeyHeld || !isBrushTool) {
     return;
   }
+  if (isTierLayer()) {
+    if (state.tool !== "paint") return;
+    drawGuideCells(tierBlockCells(state.lastCanvasPoint.x, state.lastCanvasPoint.y, state.selectedTierCode));
+    return;
+  }
   if (state.brushSize <= 4) return;
 
-  const cells = brushPaintCells(state.lastCanvasPoint.x, state.lastCanvasPoint.y, state.brushSize);
-  if (!cells.length) return;
+  drawGuideCells(brushPaintCells(state.lastCanvasPoint.x, state.lastCanvasPoint.y, state.brushSize));
+}
 
+// ガイドキャンバスへセル集合を白半透明で描く(ブラシ・スタンプの予告表示)。
+function drawGuideCells(cells) {
+  if (!cells.length) return;
   guideCtx.save();
   guideCtx.imageSmoothingEnabled = false;
   const step = state.zoom;
@@ -2888,25 +2891,39 @@ function renderBrushCursor() {
 // レイヤー3の塗り単位。クリック位置を含む、世界原点に整列した side×side ブロックを返す。
 // 整列させるのは blockland/tools/gen_parcels.py が同じアンカー(rx%side==0)で
 // タイリングするため。ここでずれた塗りは区画にならない。
-function tierBlockCells(cx, cy, side) {
-  const x0 = Math.floor(cx / side) * side;
-  const y0 = Math.floor(cy / side) * side;
-  if (x0 < 0 || y0 < 0 || x0 + side > state.width || y0 + side > state.height) return [];
+function tierBlockCells(cx, cy, tierCode) {
+  const tier = tierByCode.get(tierCode);
+  if (!tier) return [];
+  const { align, span, cutCorners } = tier;
+  const x0 = Math.floor(cx / align) * align;
+  const y0 = Math.floor(cy / align) * align;
+  if (x0 < 0 || y0 < 0 || x0 + span > state.width || y0 + span > state.height) return [];
   const cells = [];
-  for (let dy = 0; dy < side; dy++) {
-    for (let dx = 0; dx < side; dx++) cells.push({ x: x0 + dx, y: y0 + dy });
+  for (let dy = 0; dy < span; dy++) {
+    for (let dx = 0; dx < span; dx++) {
+      const isCorner = (dx === 0 || dx === span - 1) && (dy === 0 || dy === span - 1);
+      if (cutCorners && isCorner) continue; // 四隅は塗らない = 生成時に 1px 区画になる
+      cells.push({ x: x0 + dx, y: y0 + dy });
+    }
   }
   return cells;
 }
 
-function activeTierSide() {
-  return tierByCode.get(state.selectedTierCode)?.side ?? 1;
+// ペンサイズ表示用のラベル(例: 「12 (4×4角削り)」)。
+function tierStampLabel() {
+  const tier = activeTier();
+  if (!tier) return "-";
+  return `${tier.regions} (${tier.span}×${tier.span}${tier.cutCorners ? "角削り" : ""})`;
+}
+
+function activeTier() {
+  return tierByCode.get(state.selectedTierCode) ?? null;
 }
 
 // レイヤー3の塗り: ブロック全体が空いている時だけ丸ごと置く(重ね塗り不可)。
 // 一部でも既に塗られている / 塗れないセルがあれば何もしない(欠けたブロックを作らない)。
 function paintTierBlock(cx, cy, code) {
-  const cells = tierBlockCells(cx, cy, tierByCode.get(code)?.side ?? 1);
+  const cells = tierBlockCells(cx, cy, code);
   if (!cells.length) return false;
   const grid = state.tierGrid;
   for (const { x, y } of cells) {
