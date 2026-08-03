@@ -6,9 +6,12 @@
  * どれか1つでも漏れると塗りが失われるため、往復を明示的に検証する。
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 import { chromium } from "playwright";
+import { startStaticServer } from "./serve-static.mjs";
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 8884;
 const BASE = `http://127.0.0.1:${PORT}`;
 const AUTOSAVE_KEY = "blockland-map-maker-autosave";
@@ -16,20 +19,6 @@ const APP_IDB_NAME = "blockland-map-maker-files";
 const AUTOSAVE_IDB_STORE = "autosave";
 const AUTOSAVE_IDB_KEY = "current";
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitForServer(url, timeoutMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      if ((await fetch(url)).ok) return;
-    } catch {
-      // retry
-    }
-    await wait(100);
-  }
-  throw new Error(`server not ready: ${url}`);
-}
 
 async function clearAutosaveStorage(page) {
   await page.evaluate(async ({ lsKey, dbName, store, key }) => {
@@ -68,14 +57,10 @@ async function paintAt(page, x, y) {
 const tierAt = (page, x, y) =>
   page.evaluate(([x, y]) => window.__mapMakerTest.getTierCell(x, y), [x, y]);
 
-const server = spawn("python3", ["-m", "http.server", String(PORT)], {
-  cwd: "/Users/nakashima/works/map_maker",
-  stdio: "ignore",
-});
+const server = await startStaticServer(REPO_ROOT, PORT);
 
 let browser;
 try {
-  await waitForServer(`${BASE}/index.html`);
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const errors = [];
@@ -226,5 +211,5 @@ try {
   console.log("tier-layer-e2e: all tests passed");
 } finally {
   if (browser) await browser.close();
-  server.kill("SIGKILL");
+  await server.close();
 }

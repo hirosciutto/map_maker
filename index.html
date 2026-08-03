@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Blockland Map Maker</title>
-  <link rel="stylesheet" href="./styles.css?v=20">
+  <link rel="stylesheet" href="./styles.css?v=21">
 </head>
 <body>
   <div id="app">
@@ -53,11 +53,19 @@
           <button id="layerBiomeBtn" class="layer-btn active" type="button">レイヤー1: バイオーム</button>
           <button id="layerZoneBtn" class="layer-btn" type="button">レイヤー2: 地理圏</button>
           <button id="layerTierBtn" class="layer-btn" type="button">レイヤー3: 区画ティア</button>
+          <button id="layerStoryBtn" class="layer-btn" type="button">レイヤー4: ストーリー</button>
         </div>
         <label id="zoneTransRow" class="cov-toggle" hidden><input id="zoneTransToggle" type="checkbox"> レイヤー1(バイオーム)を透かして表示</label>
         <div id="zoneFilterRow" class="zone-filter" hidden>
           <label for="zoneBiomeFilter">限定塗り(このバイオームだけ):</label>
           <select id="zoneBiomeFilter"></select>
+        </div>
+        <div id="storyChapterRow" class="zone-filter" hidden>
+          <label>章パレット(現在 <span id="storyChapterCountLabel">8</span> 章):</label>
+          <div class="row">
+            <button id="storyChapterAddBtn" type="button">+ 章を追加</button>
+            <button id="storyChapterRemoveBtn" type="button">− 最終章を外す</button>
+          </div>
         </div>
         <p class="hint" id="paletteHint">チェックONでハイライト。マスクONの色は塗り替え不可。</p>
         <div id="coveragePanel" class="coverage-panel" hidden>
@@ -293,6 +301,15 @@
           <p class="hint">主要都市の周辺だけを大区画帯(C09/C04)で塗る。未塗り=通常の1px販売。全面を塗る必要はない。</p>
         </div>
         <div class="field">
+          <label>ストーリーレイヤー(story_regions)</label>
+          <div class="row">
+            <button id="exportStoryJsonBtn" type="button">story_regions出力</button>
+            <label class="file-btn" for="importStoryInput">story_regions読込</label>
+            <input id="importStoryInput" type="file" accept="application/json,.json" hidden>
+          </div>
+          <p class="hint">STORYリージョンにするセルを章ごとに塗る。region_control.json の STORY エントリ相当を出力(CITY/ANARCHY は含まない)。未塗り=STORYではない。全面を塗る必要はない。</p>
+        </div>
+        <div class="field">
           <label>プロジェクト保存(レイヤー1+2セット)</label>
           <p class="size-current">現在 <strong id="blmapPathInfo">未設定</strong></p>
           <div class="row">
@@ -316,6 +333,13 @@
             <button id="clearZoneMapBtn" class="danger-btn" type="button">レイヤー2(地理圏)のみクリア</button>
           </div>
           <p class="hint warn-hint">レイヤー2(地理圏)の塗りだけをすべて未塗りに戻します。レイヤー1(バイオーム)は変更しません。実行前に確認ダイアログが出ます。</p>
+        </div>
+        <div class="field">
+          <label>レイヤー4のクリア</label>
+          <div class="row">
+            <button id="clearStoryMapBtn" class="danger-btn" type="button">レイヤー4(ストーリー)のみクリア</button>
+          </div>
+          <p class="hint warn-hint">レイヤー4(ストーリー)の塗りだけをすべて未塗りに戻します。レイヤー1(バイオーム)は変更しません。実行前に確認ダイアログが出ます。</p>
         </div>
       </section>
 
@@ -375,6 +399,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=20"></script>
+  <script type="module" src="./app.js?v=21"></script>
 </body>
 </html>

@@ -1,33 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { chromium } from "playwright";
+import { startStaticServer } from "./serve-static.mjs";
 
+const REPO_ROOT = new URL("..", import.meta.url).pathname;
 const PORT = 8879;
 const BASE = `http://127.0.0.1:${PORT}`;
 const DB_NAME = "blockland-map-maker-files";
 
-const server = spawn("python3", ["-m", "http.server", String(PORT)], {
-  cwd: new URL("..", import.meta.url).pathname,
-  stdio: "ignore",
-});
+const server = await startStaticServer(REPO_ROOT, PORT);
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitForServer() {
-  for (let i = 0; i < 100; i++) {
-    try {
-      if ((await fetch(`${BASE}/index.html`)).ok) return;
-    } catch {
-      // 起動待ち
-    }
-    await wait(100);
-  }
-  throw new Error("server did not start");
-}
-
 let browser;
 try {
-  await waitForServer();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   await page.goto(`${BASE}/index.html?test`);
@@ -119,5 +104,5 @@ try {
   console.log("tabs-e2e: all tests passed");
 } finally {
   await browser?.close();
-  server.kill("SIGTERM");
+  await server.close();
 }

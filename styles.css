@@ -308,6 +308,14 @@ h2 {
   margin: 4px 0 8px;
 }
 
+/* display 指定が hidden 属性に勝ってしまうため明示的に消す(.tool-option[hidden] と同じ理由。
+   #zoneTransRow(.cov-toggle)・#zoneFilterRow/#storyChapterRow(.zone-filter)が
+   レイヤー1でも表示されてしまっていた既存の表示バグをレイヤー4追加時に発見・修正) */
+.zone-filter[hidden],
+.cov-toggle[hidden] {
+  display: none;
+}
+
 .zone-filter select {
   flex: 1;
   min-width: 0;
