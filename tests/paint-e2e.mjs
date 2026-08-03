@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { chromium } from "playwright";
+import { startStaticServer } from "./serve-static.mjs";
 
+const REPO_ROOT = new URL("..", import.meta.url).pathname;
 const PORT = 8877;
 const BASE = `http://127.0.0.1:${PORT}`;
 const AUTOSAVE_KEY = "blockland-map-maker-autosave";
@@ -39,24 +40,6 @@ async function clearAutosaveStorage(page) {
   });
 }
 
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitForServer(url, timeoutMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch {
-      // retry
-    }
-    await wait(100);
-  }
-  throw new Error(`server not ready: ${url}`);
-}
-
 function cellPosition(x, y, zoom) {
   return { x: x * zoom + zoom / 2, y: y * zoom + zoom / 2 };
 }
@@ -75,14 +58,10 @@ async function dragCells(page, fromX, fromY, toX, toY) {
   await page.mouse.up();
 }
 
-const server = spawn("python3", ["-m", "http.server", String(PORT)], {
-  cwd: new URL("..", import.meta.url).pathname,
-  stdio: "ignore",
-});
+const server = await startStaticServer(REPO_ROOT, PORT);
 
 let browser;
 try {
-  await waitForServer(`${BASE}/index.html`);
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   await page.goto(`${BASE}/index.html?test=1`);
@@ -164,5 +143,5 @@ try {
   console.log("paint-e2e: all tests passed");
 } finally {
   if (browser) await browser.close();
-  server.kill("SIGTERM");
+  await server.close();
 }

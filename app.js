@@ -282,6 +282,70 @@ const PARCEL_TIERS = [
 ];
 const tierByCode = new Map(PARCEL_TIERS.map((tier) => [tier.code, tier]));
 
+// ---- ストーリーレイヤー(レイヤー4 / story_regions)。docs/story-layer-spec.md v0.1 ----
+// リージョンが STORY(ストーリーで使用)かどうか+章番号を塗る。blockland design.md v4.38 は
+// 「map_makerのレイヤー3機能」と表記するが、map_maker側では区画ティアが既にレイヤー3を
+// 占有済み(design v3.00・2026-07-25)のため、本ツールでは次番のレイヤー4として実装する
+// (docs/story-layer-spec.md §0 に経緯を明記)。塗りの仕組み自体はレイヤー2(地理圏)の延長。
+const STORY_UNPAINTED = "___";
+const STORY_SCHEME = "story-v1";
+// 章コードは固定3文字("S"+章番号2桁)。既存レイヤーの行シリアライズ/undo/autosaveをそのまま流用する。
+function storyChapterCode(chapter) {
+  return `S${String(chapter).padStart(2, "0")}`;
+}
+// 章の識別色。最初の16章はカラーホイールで判別しやすい固定パレット、
+// それ以降(通常は使わない想定)は黄金角ローテーションで自動生成する(上限を決め打ちしない)。
+const STORY_CHAPTER_COLORS = [
+  "#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6", "#bfef45",
+  "#fabed4", "#469990", "#dcbeff", "#9a6324", "#800000", "#aaffc3", "#808000", "#ffd8b1",
+];
+function storyChapterColor(chapter) {
+  if (chapter <= STORY_CHAPTER_COLORS.length) return STORY_CHAPTER_COLORS[chapter - 1];
+  const hue = Math.round((chapter * 137.508) % 360); // 黄金角
+  return hslToHex(hue, 65, 50);
+}
+// 章パレット(データ駆動・可変長)。既定は8章。「+章を追加」で伸ばせる(上限は決め打ちしない。
+// 固定3文字コードの都合で実務上 99 章までだが、想定(1〜8章程度)を大幅に超える余裕がある)。
+const STORY_DEFAULT_CHAPTER_COUNT = 8;
+const STORY_MAX_CHAPTERS = 99;
+function buildStoryChapters(count) {
+  const n = Math.max(1, Math.min(STORY_MAX_CHAPTERS, count));
+  return Array.from({ length: n }, (_, i) => {
+    const chapter = i + 1;
+    return {
+      code: storyChapterCode(chapter),
+      jp: `第${chapter}章`,
+      color: storyChapterColor(chapter),
+      chapter,
+      group: "ストーリー",
+    };
+  });
+}
+let STORY_CHAPTERS = buildStoryChapters(STORY_DEFAULT_CHAPTER_COUNT);
+let storyByCode = new Map(STORY_CHAPTERS.map((story) => [story.code, story]));
+// 章数の変更(パレットの再構築)。既存の塗りコードは変わらない(コード表を差し替えるだけ)。
+function setStoryChapterCount(count) {
+  const n = Math.max(1, Math.min(STORY_MAX_CHAPTERS, Math.round(count) || 1));
+  if (n === STORY_CHAPTERS.length) return;
+  STORY_CHAPTERS = buildStoryChapters(n);
+  storyByCode = new Map(STORY_CHAPTERS.map((story) => [story.code, story]));
+  state.storyChapterCount = n;
+  if (!storyByCode.has(state.selectedStoryCode)) state.selectedStoryCode = STORY_CHAPTERS[0].code;
+}
+// 塗り済みグリッドに現在のパレットを超える章コードがあれば、それが隠れないようパレットを伸ばす
+// (章数を減らした後に .blmap 等を読み込んでも、既存の塗りが選択不能にならないようにするため)。
+function growStoryChaptersToFit(grid) {
+  let maxChapter = STORY_CHAPTERS.length;
+  for (const row of grid) {
+    for (const code of row) {
+      if (code === STORY_UNPAINTED) continue;
+      const m = /^S(\d{2})$/.exec(code);
+      if (m) maxChapter = Math.max(maxChapter, Number(m[1]));
+    }
+  }
+  if (maxChapter > STORY_CHAPTERS.length) setStoryChapterCount(maxChapter);
+}
+
 // アクティブレイヤー抽象化(A方針: 描画先グリッド+パレットを差し替えて既存コードパスを共用)
 function isZoneLayer() {
   return state.activeLayer === "zone";
@@ -289,42 +353,52 @@ function isZoneLayer() {
 function isTierLayer() {
   return state.activeLayer === "tier";
 }
+function isStoryLayer() {
+  return state.activeLayer === "story";
+}
 // レイヤー1の上に重なる塗りレイヤー(未塗り `___` を持ち、消しゴムが使える)。
 function isOverlayLayer() {
-  return isZoneLayer() || isTierLayer();
+  return isZoneLayer() || isTierLayer() || isStoryLayer();
 }
 function activeGrid() {
   if (isTierLayer()) return state.tierGrid;
+  if (isStoryLayer()) return state.storyGrid;
   return isZoneLayer() ? state.zoneGrid : state.grid;
 }
 function activePalette() {
   if (isTierLayer()) return PARCEL_TIERS;
+  if (isStoryLayer()) return STORY_CHAPTERS;
   return isZoneLayer() ? ZONES : BIOMES;
 }
 function activeByCode() {
   if (isTierLayer()) return tierByCode;
+  if (isStoryLayer()) return storyByCode;
   return isZoneLayer() ? zoneByCode : biomeByCode;
 }
 // アクティブレイヤーの未塗りセンチネル(レイヤー1は未塗りを持たない)。
 function activeUnpaintedCode() {
   if (isTierLayer()) return TIER_UNPAINTED;
+  if (isStoryLayer()) return STORY_UNPAINTED;
   return isZoneLayer() ? ZONE_UNPAINTED : null;
 }
 function activeMaskSet() {
   if (isTierLayer()) return state.tierMask;
+  if (isStoryLayer()) return state.storyMask;
   return isZoneLayer() ? state.zoneMask : state.mask;
 }
 function getSelectedCode() {
   if (isTierLayer()) return state.selectedTierCode;
+  if (isStoryLayer()) return state.selectedStoryCode;
   return isZoneLayer() ? state.selectedZoneCode : state.selectedCode;
 }
 function setSelectedCode(code) {
   if (isTierLayer()) state.selectedTierCode = code;
+  else if (isStoryLayer()) state.selectedStoryCode = code;
   else if (isZoneLayer()) state.selectedZoneCode = code;
   else state.selectedCode = code;
 }
 function isWaterCell(x, y) {
-  // レイヤー2の塗り可否判定用。棚氷(ISH)など roam>0 の陸は塗れるよう除外する。
+  // レイヤー2・4の塗り可否判定用。棚氷(ISH)など roam>0 の陸は塗れるよう除外する。
   return isZoneWaterBiome(biomeByCode.get(state.grid?.[y]?.[x]));
 }
 // zoneGrid をレイヤー1の寸法に合わせる(重なる範囲は保持・不足は未塗りで補う)。
@@ -353,6 +427,19 @@ function ensureTierGrid() {
   }
   state.tierGrid = next;
 }
+// storyGrid をレイヤー1の寸法に合わせる(重なる範囲は保持・不足は未塗りで補う)。
+function ensureStoryGrid() {
+  const next = [];
+  for (let y = 0; y < state.height; y++) {
+    const row = [];
+    for (let x = 0; x < state.width; x++) {
+      const prev = state.storyGrid?.[y]?.[x];
+      row.push(storyByCode.has(prev) ? prev : STORY_UNPAINTED);
+    }
+    next.push(row);
+  }
+  state.storyGrid = next;
+}
 
 const AUTOSAVE_KEY = "blockland-map-maker-autosave";
 const AUTOSAVE_VERSION = 3;
@@ -370,7 +457,7 @@ const REPLACE_MODES = [
   { value: "always", label: "条件なし" },
 ];
 const TOOL_VALUES = new Set(["paint", "fill", "picker", "guide", "pan", "select", "crop"]);
-const LAYER_VALUES = new Set(["biome", "zone", "tier"]);
+const LAYER_VALUES = new Set(["biome", "zone", "tier", "story"]);
 // レイヤー2・3(重なり塗りレイヤー)で使えるツール。それ以外はレイヤー1専用。
 const OVERLAY_TOOLS = new Set(["paint", "fill", "picker", "pan", "zone-erase", "zone-magic-erase"]);
 // レイヤー3はブロック単位のスタンプ。塗りつぶしとブラシ型消しゴムは持たない
@@ -398,6 +485,10 @@ const state = {
   tierGrid: [],
   selectedTierCode: "C09",
   tierMask: new Set(), // レイヤー3(区画ティア)で塗り替え不可にする tier コード
+  storyGrid: [],
+  selectedStoryCode: "S01",
+  storyMask: new Set(), // レイヤー4(ストーリー)で塗り替え不可にする章コード
+  storyChapterCount: STORY_DEFAULT_CHAPTER_COUNT,
 
   coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
   coordMarker: null, // 座標一覧から選んだセルを示す一時マーカー {x,y}
@@ -449,6 +540,13 @@ const els = {
   layerZoneBtn: document.getElementById("layerZoneBtn"),
   layerTierBtn: document.getElementById("layerTierBtn"),
   exportTierJsonBtn: document.getElementById("exportTierJsonBtn"),
+  layerStoryBtn: document.getElementById("layerStoryBtn"),
+  exportStoryJsonBtn: document.getElementById("exportStoryJsonBtn"),
+  importStoryInput: document.getElementById("importStoryInput"),
+  storyChapterRow: document.getElementById("storyChapterRow"),
+  storyChapterAddBtn: document.getElementById("storyChapterAddBtn"),
+  storyChapterRemoveBtn: document.getElementById("storyChapterRemoveBtn"),
+  storyChapterCountLabel: document.getElementById("storyChapterCountLabel"),
   zoneTransRow: document.getElementById("zoneTransRow"),
   zoneTransToggle: document.getElementById("zoneTransToggle"),
   zoneFilterRow: document.getElementById("zoneFilterRow"),
@@ -499,6 +597,7 @@ const els = {
 const DOCUMENT_STATE_KEYS = [
   "width", "height", "grid", "activeLayer", "zoneGrid", "zoneTransparent", "zoneBiomeFilter",
   "tierGrid",
+  "storyGrid", "storyChapterCount",
   "coverage", "zoom", "guidePoints", "showGrid", "replaceRules", "replacePreviewActive",
   "selection", "selectInteraction", "pendingSelectionEdit", "cropInteraction", "pendingCrop",
   "undoStack", "redoStack", "aspectRatioLocked", "aspectRatio",
@@ -565,6 +664,8 @@ function createBlankDocumentState(width = 256, height = 256) {
     zoneTransparent: false,
     zoneBiomeFilter: "",
     tierGrid: createGrid(width, height, TIER_UNPAINTED),
+    storyGrid: createGrid(width, height, STORY_UNPAINTED),
+    storyChapterCount: STORY_DEFAULT_CHAPTER_COUNT,
     coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
     zoom: 4,
     guidePoints: [],
@@ -668,6 +769,9 @@ function syncCoverageUi() {
 
 function restoreDocumentState(documentRecord) {
   for (const key of DOCUMENT_STATE_KEYS) state[key] = documentRecord.state[key];
+  // STORY_CHAPTERS はタブ間で共有のモジュール変数なので、切替のたびに対象タブの章数へ合わせる。
+  setStoryChapterCount(state.storyChapterCount || STORY_DEFAULT_CHAPTER_COUNT);
+  ensureStoryGrid();
   state.isDrawing = false;
   state.lastCell = null;
   state.panStart = null;
@@ -766,6 +870,17 @@ function hexToRgb(hex) {
 
 function rgbToHex(r, g, b) {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// h:0-360 / s,l:0-100 → "#rrggbb"(ストーリー章パレットの自動生成色に使用)。
+function hslToHex(h, s, l) {
+  const sat = s / 100;
+  const light = l / 100;
+  const k = (n) => (n + h / 30) % 12;
+  const a = sat * Math.min(light, 1 - light);
+  const f = (n) => light - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const toByte = (n) => Math.round(f(n) * 255);
+  return rgbToHex(toByte(0), toByte(8), toByte(4));
 }
 
 const paletteRgb = BIOMES.map((biome) => ({ ...biome, rgb: hexToRgb(biome.color) }));
@@ -956,6 +1071,9 @@ function serializeCurrentDocument() {
     zoneRows: (state.zoneGrid.length ? state.zoneGrid : []).map((row) => row.join("")),
     selectedTierCode: state.selectedTierCode,
     tierRows: (state.tierGrid.length ? state.tierGrid : []).map((row) => row.join("")),
+    selectedStoryCode: state.selectedStoryCode,
+    storyRows: (state.storyGrid.length ? state.storyGrid : []).map((row) => row.join("")),
+    storyChapterCount: state.storyChapterCount,
     highlight: [...state.highlight],
     mask: [...state.mask],
     zoneMask: [...state.zoneMask],
@@ -992,6 +1110,9 @@ function serializeDocumentRecord(documentRecord) {
     zoneRows: data.zoneGrid.map((row) => row.join("")),
     selectedTierCode: state.selectedTierCode,
     tierRows: (data.tierGrid ?? []).map((row) => row.join("")),
+    selectedStoryCode: state.selectedStoryCode,
+    storyRows: (data.storyGrid ?? []).map((row) => row.join("")),
+    storyChapterCount: data.storyChapterCount,
     highlight: [...state.highlight],
     mask: [...state.mask],
     zoom: data.zoom,
@@ -1025,6 +1146,8 @@ function serializeAutosave() {
       zoneMask: [...state.zoneMask],
       selectedTierCode: state.selectedTierCode,
       tierMask: [...state.tierMask],
+      selectedStoryCode: state.selectedStoryCode,
+      storyMask: [...state.storyMask],
       tool: state.tool,
       brushSize: state.brushSize,
     },
@@ -1236,8 +1359,26 @@ function applyLegacyAutosaveData(data) {
       }
     }
   }
+  state.storyChapterCount = Number.isInteger(data.storyChapterCount) && data.storyChapterCount > 0
+    ? data.storyChapterCount
+    : STORY_DEFAULT_CHAPTER_COUNT;
+  setStoryChapterCount(state.storyChapterCount);
+  state.storyGrid = [];
+  ensureStoryGrid();
+  if (Array.isArray(data.storyRows)) {
+    for (let y = 0; y < state.height; y++) {
+      const row = data.storyRows[y];
+      if (typeof row !== "string") continue;
+      for (let x = 0; x < state.width; x++) {
+        const code = row.slice(x * 3, x * 3 + 3);
+        if (storyByCode.has(code)) state.storyGrid[y][x] = code;
+      }
+    }
+    growStoryChaptersToFit(state.storyGrid);
+  }
   state.selectedZoneCode = zoneByCode.has(data.selectedZoneCode) ? data.selectedZoneCode : "NEW";
   state.selectedTierCode = tierByCode.has(data.selectedTierCode) ? data.selectedTierCode : "C09";
+  state.selectedStoryCode = storyByCode.has(data.selectedStoryCode) ? data.selectedStoryCode : "S01";
   state.activeLayer = LAYER_VALUES.has(data.activeLayer) ? data.activeLayer : "biome";
   const selectedCode = migrateLegacyCode(data.selectedCode);
   state.selectedCode = biomeByCode.has(selectedCode) ? selectedCode : "PLN";
@@ -1256,6 +1397,9 @@ function applyLegacyAutosaveData(data) {
   );
   state.tierMask = new Set(
     Array.isArray(data.tierMask) ? data.tierMask.filter((code) => tierByCode.has(code)) : [],
+  );
+  state.storyMask = new Set(
+    Array.isArray(data.storyMask) ? data.storyMask.filter((code) => storyByCode.has(code)) : [],
   );
   state.zoom = typeof data.zoom === "number" ? normalizeZoom(data.zoom) : 4;
   state.brushSize = normalizeBrushSize(data.brushSize);
@@ -1325,6 +1469,9 @@ function applyAutosaveData(data) {
   state.tierMask = new Set(
     Array.isArray(common.tierMask) ? common.tierMask.filter((code) => tierByCode.has(code)) : [],
   );
+  // selectedStoryCode/storyMask は章コード表がドキュメント毎に伸縮しうるため、下の active 切替後に検証する。
+  const restoredSelectedStoryCode = typeof common.selectedStoryCode === "string" ? common.selectedStoryCode : "S01";
+  const restoredStoryMaskCodes = Array.isArray(common.storyMask) ? common.storyMask : [];
   state.tool = TOOL_VALUES.has(common.tool) ? common.tool : "paint";
   state.brushSize = normalizeBrushSize(common.brushSize);
 
@@ -1333,6 +1480,12 @@ function applyAutosaveData(data) {
   activeDocumentId = documents.has(data.activeDocumentId) ? data.activeDocumentId : restoredDocuments[0].id;
   const active = documents.get(activeDocumentId);
   for (const key of DOCUMENT_STATE_KEYS) state[key] = active.state[key];
+  // STORY_CHAPTERS はタブ間で共有のモジュール変数。復元ループの最後に処理したドキュメントの
+  // 章数で上書きされている可能性があるため、実際にアクティブになるドキュメントの章数へ合わせ直す。
+  setStoryChapterCount(state.storyChapterCount || STORY_DEFAULT_CHAPTER_COUNT);
+  ensureStoryGrid();
+  state.selectedStoryCode = storyByCode.has(restoredSelectedStoryCode) ? restoredSelectedStoryCode : "S01";
+  state.storyMask = new Set(restoredStoryMaskCodes.filter((code) => storyByCode.has(code)));
   applyPanelState(active.panelState);
   return true;
 }
@@ -1631,7 +1784,10 @@ function resizeCanvases(centerScroll = true) {
 
 function renderedPixelColor(x, y) {
   const biome = biomeByCode.get(state.grid[y][x]) ?? biomeByCode.get("OCN");
-  if (!isZoneLayer()) {
+  // レイヤー1(バイオーム)のみ、ハイライト減光の対象になる。
+  // 修正: 以前は `!isZoneLayer()` で判定しており、レイヤー3(区画ティア)もここで
+  // 早期returnしてしまい、下の isTierLayer() 分岐が到達不能になっていた(表示バグ)。
+  if (state.activeLayer === "biome") {
     const rgb = hexToRgb(biome.color);
     const dim = state.highlight.size > 0 && !state.highlight.has(state.grid[y][x]);
     return dim
@@ -1655,6 +1811,26 @@ function renderedPixelColor(x, y) {
       r: Math.round(rgb.r * 0.55 + underlay.r * 0.45),
       g: Math.round(rgb.g * 0.55 + underlay.g * 0.45),
       b: Math.round(rgb.b * 0.55 + underlay.b * 0.45),
+    };
+  }
+
+  if (isStoryLayer()) {
+    // 真の水域(海)だけ暗トーンに落とす(レイヤー2と同じ扱い。塗れないことを視覚化)。
+    if (isZoneWaterBiome(biome)) {
+      const rgb = hexToRgb(biome.color);
+      return {
+        r: Math.round(rgb.r * 0.35),
+        g: Math.round(rgb.g * 0.35),
+        b: Math.round(rgb.b * 0.35),
+      };
+    }
+    const story = storyByCode.get(state.storyGrid?.[y]?.[x]);
+    if (story) return hexToRgb(story.color); // 塗り済みは章色そのまま(不透明)
+    const rgb = hexToRgb(biome.color);
+    return {
+      r: Math.round(rgb.r * 0.5 + 128 * 0.5),
+      g: Math.round(rgb.g * 0.5 + 128 * 0.5),
+      b: Math.round(rgb.b * 0.5 + 128 * 0.5),
     };
   }
 
@@ -2005,17 +2181,21 @@ function confirmPendingCrop() {
   pushUndo();
   const prevZone = state.zoneGrid;
   const prevTier = state.tierGrid;
+  const prevStory = state.storyGrid;
   const fitsCurrent = (grid) => grid?.length === state.height && grid[0]?.length === state.width;
   const cropped = cropGridToRect(state.grid, rect);
   const zoneCropped = fitsCurrent(prevZone) ? cropGridToRect(prevZone, rect) : null;
   const tierCropped = fitsCurrent(prevTier) ? cropGridToRect(prevTier, rect) : null;
+  const storyCropped = fitsCurrent(prevStory) ? cropGridToRect(prevStory, rect) : null;
   state.grid = cropped.grid;
   state.width = cropped.width;
   state.height = cropped.height;
   state.zoneGrid = zoneCropped?.grid ?? [];
   state.tierGrid = tierCropped?.grid ?? [];
+  state.storyGrid = storyCropped?.grid ?? [];
   ensureZoneGrid();
   ensureTierGrid();
+  ensureStoryGrid();
   clearSelection();
   restorePaintToolAfterCrop();
   resizeCanvases();
@@ -2585,6 +2765,10 @@ function snapshotOfLayer(layer) {
     ensureTierGrid();
     return state.tierGrid.map((row) => row.join("")).join("\n");
   }
+  if (layer === "story") {
+    ensureStoryGrid();
+    return state.storyGrid.map((row) => row.join("")).join("\n");
+  }
   sanitizeStateGrid();
   return state.grid.map((row) => row.join("")).join("\n");
 }
@@ -2601,11 +2785,12 @@ function gridFromSnapshot(snapshot) {
 }
 
 function restoreLayerSnapshot(layer, snapshot) {
-  if (layer === "zone" || layer === "tier") {
+  if (layer === "zone" || layer === "tier" || layer === "story") {
     const grid = gridFromSnapshot(snapshot);
     if (!grid) return false;
     if (layer === "zone") state.zoneGrid = grid;
-    else state.tierGrid = grid;
+    else if (layer === "tier") state.tierGrid = grid;
+    else state.storyGrid = grid;
     if (state.activeLayer !== layer) setActiveLayer(layer);
     else render();
     return true;
@@ -2730,6 +2915,11 @@ function canPaint(x, y) {
     if (state.zoneMask.has(state.zoneGrid[y]?.[x])) return false; // マスクした地理圏は塗り替え不可
     // バイオーム限定塗り: フィルタ指定時は、その biome のセルにのみ塗れる
     if (state.zoneBiomeFilter && state.grid[y][x] !== state.zoneBiomeFilter) return false;
+    return true;
+  }
+  if (isStoryLayer()) {
+    if (isWaterCell(x, y)) return false; // ストーリーも水域(海)には塗れない(story-layer-spec.md §3)
+    if (state.storyMask.has(state.storyGrid[y]?.[x])) return false; // マスクした章は塗り替え不可
     return true;
   }
   return !state.mask.has(state.grid[y][x]);
@@ -2946,10 +3136,11 @@ function paintCell(cx, cy, code = getSelectedCode()) {
     if (!canPaint(x, y)) continue;
     const changed = grid[y][x] !== code;
     grid[y][x] = code;
-    // レイヤー1で水域にしたセルはレイヤー2を未塗りに戻す(zone-layer-spec.md §5)。
+    // レイヤー1で水域にしたセルはレイヤー2・4を未塗りに戻す(zone-layer-spec.md §5)。
     // 棚氷(ISH)など陸扱いの海洋ファミリーは塗りを保持する。
-    if (!isOverlayLayer() && isZoneWaterCode(code) && state.zoneGrid?.[y]) {
-      state.zoneGrid[y][x] = ZONE_UNPAINTED;
+    if (!isOverlayLayer() && isZoneWaterCode(code)) {
+      if (state.zoneGrid?.[y]) state.zoneGrid[y][x] = ZONE_UNPAINTED;
+      if (state.storyGrid?.[y]) state.storyGrid[y][x] = STORY_UNPAINTED;
     }
     if (changed) queueMapCellRender(x, y);
   }
@@ -3019,7 +3210,9 @@ function magicEraseZone(x, y) {
     setMessage(
       isTierLayer()
         ? `接続する同ティアを ${erased} マス消去しました`
-        : `接続する同色の地理圏を ${erased} マス消去しました`,
+        : isStoryLayer()
+          ? `接続する同章のストーリーリージョンを ${erased} マス消去しました`
+          : `接続する同色の地理圏を ${erased} マス消去しました`,
     );
     scheduleAutosave();
   }
@@ -3043,8 +3236,9 @@ function floodFillBiomeLayer(x, y) {
     if (point.x < 0 || point.y < 0 || point.x >= state.width || point.y >= state.height) continue;
     if (grid[point.y][point.x] !== from || !canPaint(point.x, point.y)) continue;
     grid[point.y][point.x] = to;
-    if (isZoneWaterCode(to) && state.zoneGrid?.[point.y]) {
-      state.zoneGrid[point.y][point.x] = ZONE_UNPAINTED;
+    if (isZoneWaterCode(to)) {
+      if (state.zoneGrid?.[point.y]) state.zoneGrid[point.y][point.x] = ZONE_UNPAINTED;
+      if (state.storyGrid?.[point.y]) state.storyGrid[point.y][point.x] = STORY_UNPAINTED;
     }
     queue.push({ x: point.x + 1, y: point.y });
     queue.push({ x: point.x - 1, y: point.y });
@@ -3075,15 +3269,19 @@ function buildBiomeMaskFrom(x, y, biomeAtClick) {
   return mask;
 }
 
-function floodFillZoneLayer(x, y) {
+// レイヤー2(地理圏)・レイヤー4(ストーリー)共通の塗りつぶし。同一バイオームで
+// 連結する範囲だけを塗り替える(バイオーム境界=地理的な塗り分け境界という前提)。
+function floodFillOverlayLayer(x, y) {
   if (!canPaint(x, y)) return;
   const biomeAtClick = state.grid[y][x];
-  const from = state.zoneGrid[y][x];
+  const from = activeGrid()[y][x];
   const to = getSelectedCode();
   if (from === to) return;
   const biomeMask = buildBiomeMaskFrom(x, y, biomeAtClick);
   pushUndo();
-  const zoneGrid = state.zoneGrid;
+  // pushUndo() は ensureZoneGrid()/ensureStoryGrid() 経由でグリッド配列を新しいものに
+  // 差し替えるため、書き込み用の参照は必ず pushUndo() の「後」に取る(tier実装時の既知の落とし穴)。
+  const grid = activeGrid();
   const queue = [{ x, y }];
   const seen = new Set();
   while (queue.length) {
@@ -3095,8 +3293,8 @@ function floodFillZoneLayer(x, y) {
     const py = point.y;
     if (px < 0 || py < 0 || px >= state.width || py >= state.height) continue;
     if (!biomeMask.has(key)) continue;
-    if (zoneGrid[py][px] !== from) continue;
-    zoneGrid[py][px] = to;
+    if (grid[py][px] !== from) continue;
+    grid[py][px] = to;
     queue.push({ x: px + 1, y: py }, { x: px - 1, y: py }, { x: px, y: py + 1 }, { x: px, y: py - 1 });
   }
   invalidateCoverageIfShown();
@@ -3105,8 +3303,8 @@ function floodFillZoneLayer(x, y) {
 }
 
 function floodFill(x, y) {
-  if (state.activeLayer === "zone") {
-    floodFillZoneLayer(x, y);
+  if (state.activeLayer === "zone" || state.activeLayer === "story") {
+    floodFillOverlayLayer(x, y);
     return;
   }
   if (state.activeLayer === "tier") return; // レイヤー3は塗りつぶし非対応(ブロック単位で塗る)
@@ -3364,19 +3562,23 @@ function applyCanvasSize(rawWidth, rawHeight) {
   pushUndo();
   ensureZoneGrid(); // 変換前に zoneGrid を旧寸法へ揃える
   ensureTierGrid(); // レイヤー3も同様
+  ensureStoryGrid(); // レイヤー4も同様
   if (mode === "canvas") {
     state.grid = resizeGridCanvas(state.grid, width, height, "DPO", anchor);
     state.zoneGrid = resizeGridCanvas(state.zoneGrid, width, height, ZONE_UNPAINTED, anchor);
     state.tierGrid = resizeGridCanvas(state.tierGrid, width, height, TIER_UNPAINTED, anchor);
+    state.storyGrid = resizeGridCanvas(state.storyGrid, width, height, STORY_UNPAINTED, anchor);
   } else {
     state.grid = resizeGrid(state.grid, width, height, "DPO");
     state.zoneGrid = resizeGrid(state.zoneGrid, width, height, ZONE_UNPAINTED); // レイヤー2も同じ伸縮
     state.tierGrid = resizeGrid(state.tierGrid, width, height, TIER_UNPAINTED); // レイヤー3も同じ伸縮
+    state.storyGrid = resizeGrid(state.storyGrid, width, height, STORY_UNPAINTED); // レイヤー4も同じ伸縮
   }
   state.width = width;
   state.height = height;
   ensureZoneGrid(); // 念のため整合(通常は不変)
   ensureTierGrid();
+  ensureStoryGrid();
   if (state.aspectRatioLocked) state.aspectRatio = width / height;
   clearSelection();
   resizeCanvases();
@@ -3512,6 +3714,34 @@ function createTierRow(tier) {
   return row;
 }
 
+// レイヤー4のパレット行(構造はレイヤー2と同じ。選択先とマスク集合だけが違う)。
+function createStoryRow(story) {
+  const row = document.createElement("div");
+  row.className = "palette-row zone-row";
+  row.dataset.code = story.code;
+  row.innerHTML = `
+    <input class="mask-toggle" type="checkbox" title="マスク">
+    <span class="swatch" style="background:${story.color}"></span>
+    <span class="biome-name">
+      <strong>${story.jp}</strong>
+      <span class="biome-meta">${story.code}</span>
+    </span>
+  `;
+  row.addEventListener("click", (event) => {
+    if (event.target.matches("input")) return;
+    state.selectedStoryCode = story.code;
+    syncPaletteState();
+    render();
+  });
+  row.querySelector(".mask-toggle").addEventListener("change", (event) => {
+    if (event.target.checked) state.storyMask.add(story.code);
+    else state.storyMask.delete(story.code);
+    syncPaletteState();
+    scheduleAutosave();
+  });
+  return row;
+}
+
 function zonesGroupedByGroup() {
   const groups = [];
   const byLabel = new Map();
@@ -3538,6 +3768,18 @@ function buildPalette() {
     const rows = document.createElement("div");
     rows.className = "palette-family-rows";
     for (const tier of PARCEL_TIERS) rows.appendChild(createTierRow(tier));
+    section.appendChild(rows);
+    els.paletteList.appendChild(section);
+  } else if (isStoryLayer()) {
+    const section = document.createElement("section");
+    section.className = "palette-family";
+    const title = document.createElement("h3");
+    title.className = "palette-family-title";
+    title.textContent = "ストーリー章";
+    section.appendChild(title);
+    const rows = document.createElement("div");
+    rows.className = "palette-family-rows";
+    for (const story of STORY_CHAPTERS) rows.appendChild(createStoryRow(story));
     section.appendChild(rows);
     els.paletteList.appendChild(section);
   } else if (isZoneLayer()) {
@@ -3590,17 +3832,20 @@ const LAYER_HEADINGS = {
   biome: "バイオーム",
   zone: "地理圏(レイヤー2)",
   tier: "区画ティア(レイヤー3)",
+  story: "ストーリー(レイヤー4)",
 };
 const LAYER_HINTS = {
   biome: "チェックONでハイライト。マスクONの色は塗り替え不可。",
   zone: "レイヤー1を淡色下敷きに、陸だけを地理圏で塗る。海は自動割当。マスクONの地理圏は塗り替え不可。",
   tier: "主要都市の周辺だけを大区画帯で塗る。塗りは 3×3(C09)/ 2×2(C04)の整列ブロック単位で、重ね塗り不可。消すのはマジック消しゴム。未塗り=通常の1px販売。",
+  story: "STORYリージョンにするセルを章ごとの色で塗る。海には塗れない。未塗りのままでよい(全塗り必須ではない)。",
 };
 
 function updateLayerUi() {
   if (els.layerBiomeBtn) els.layerBiomeBtn.classList.toggle("active", state.activeLayer === "biome");
   if (els.layerZoneBtn) els.layerZoneBtn.classList.toggle("active", state.activeLayer === "zone");
   if (els.layerTierBtn) els.layerTierBtn.classList.toggle("active", state.activeLayer === "tier");
+  if (els.layerStoryBtn) els.layerStoryBtn.classList.toggle("active", state.activeLayer === "story");
   if (els.paletteHeading) els.paletteHeading.textContent = LAYER_HEADINGS[state.activeLayer] ?? LAYER_HEADINGS.biome;
   if (els.paletteHint) {
     els.paletteHint.textContent = LAYER_HINTS[state.activeLayer] ?? LAYER_HINTS.biome;
@@ -3608,6 +3853,8 @@ function updateLayerUi() {
   if (els.coveragePanel) els.coveragePanel.hidden = !isZoneLayer();
   if (els.zoneTransRow) els.zoneTransRow.hidden = !isZoneLayer();
   if (els.zoneFilterRow) els.zoneFilterRow.hidden = !isZoneLayer();
+  if (els.storyChapterRow) els.storyChapterRow.hidden = !isStoryLayer();
+  if (els.storyChapterCountLabel) els.storyChapterCountLabel.textContent = String(STORY_CHAPTERS.length);
   for (const tool of els.toolField.querySelectorAll("[data-zone-tool]")) {
     const value = tool.querySelector('input[name="tool"]')?.value;
     // レイヤー3は「都市を丸ごと消す」マジック消しゴムだけ(ブラシ型は部分消去になるため出さない)
@@ -3626,6 +3873,7 @@ function setActiveLayer(layer) {
   state.activeLayer = layer;
   if (layer === "zone") ensureZoneGrid();
   if (layer === "tier") ensureTierGrid();
+  if (layer === "story") ensureStoryGrid();
   if (isOverlayLayer()) {
     if (!toolsForActiveLayer().has(state.tool)) {
       state.tool = "paint";
@@ -3976,6 +4224,8 @@ function clearCurrentMap() {
   ensureZoneGrid();
   state.tierGrid = [];
   ensureTierGrid();
+  state.storyGrid = [];
+  ensureStoryGrid();
   state.guidePoints = [];
   clearSelection();
   render();
@@ -4005,6 +4255,30 @@ function clearZoneMap() {
   invalidateCoverageIfShown();
   render();
   setMessage(`レイヤー2の塗り ${painted} マスをクリアしました`);
+  flushAutosave();
+}
+
+// レイヤー4(ストーリー)の塗りだけを未塗りへ戻す。レイヤー1(バイオーム)は変更しない。
+function clearStoryMap() {
+  ensureStoryGrid();
+  const painted = state.storyGrid.reduce(
+    (sum, row) => sum + row.reduce((n, code) => n + (code !== STORY_UNPAINTED ? 1 : 0), 0),
+    0,
+  );
+  if (painted === 0) {
+    setMessage("レイヤー4はすでに未塗りです");
+    return;
+  }
+  const ok = window.confirm(
+    `レイヤー4(ストーリー)の塗り ${painted} マスをすべて未塗りに戻します。\nレイヤー1(バイオーム)は変更しません。この操作はアンドゥで戻せます。よろしいですか？`,
+  );
+  if (!ok) return;
+  state.undoStack.push({ layer: "story", snapshot: snapshotOfLayer("story") });
+  if (state.undoStack.length > 80) state.undoStack.shift();
+  state.redoStack.length = 0;
+  state.storyGrid = createGrid(state.width, state.height, STORY_UNPAINTED);
+  render();
+  setMessage(`レイヤー4の塗り ${painted} マスをクリアしました`);
   flushAutosave();
 }
 
@@ -4300,6 +4574,86 @@ function importTierJson(text) {
   setMessage("区画ティアレイヤーを読み込みました。");
 }
 
+// ---- レイヤー4(ストーリー)の入出力。docs/story-layer-spec.md §4 ----
+// 出力は region_control.json(blockland design.md §7.1)の STORY エントリ相当。
+// CITY/ANARCHY 等の他 type は map_maker では管理しない(story-layer-spec.md §0)ため、
+// region_control.json そのものではなく、そこへマージ可能な部分JSONとして出す。
+function buildStoryRegionsPayload() {
+  ensureStoryGrid();
+  const w = state.width;
+  const h = state.height;
+  const regions = {};
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const code = state.storyGrid[y][x];
+      const story = storyByCode.get(code);
+      if (!story) continue;
+      regions[`${x},${y}`] = { type: "STORY", story_chapter: story.chapter };
+    }
+  }
+  return {
+    scheme: STORY_SCHEME,
+    layer: "story",
+    source: "Blockland Map Maker",
+    px_means: "1px = 1 region",
+    region_blocks: 64,
+    width: w,
+    height: h,
+    ...(w === h ? { size: w } : {}),
+    note: "region_control.json (design.md §7.1) の STORY エントリ相当。CITY/ANARCHY 等の他 type は含まない。",
+    regions,
+  };
+}
+
+function exportStoryJson() {
+  const data = buildStoryRegionsPayload();
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
+  downloadUrl(URL.createObjectURL(blob), `story_regions_${data.width}x${data.height}.json`, true);
+  const painted = Object.keys(data.regions).length;
+  setMessage(`story_regions.json を出力しました(STORYリージョン ${painted} 件)。`);
+}
+
+function importStoryJson(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    setMessage("ストーリーJSONの解析に失敗しました。");
+    return;
+  }
+  const regions = data.regions;
+  if (!regions || typeof regions !== "object") {
+    setMessage("ストーリーJSONに regions がありません。");
+    return;
+  }
+  if (Number.isFinite(data.width) && Number.isFinite(data.height)
+    && (data.width !== state.width || data.height !== state.height)) {
+    setMessage("ストーリーJSONの寸法が現在のマップと一致しません。先にバイオームマップを合わせてください。");
+    return;
+  }
+  state.storyGrid = [];
+  ensureStoryGrid();
+  let maxChapter = STORY_CHAPTERS.length;
+  let imported = 0;
+  for (const [key, entry] of Object.entries(regions)) {
+    if (!entry || entry.type !== "STORY") continue;
+    const m = /^(-?\d+),(-?\d+)$/.exec(key);
+    if (!m) continue;
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+    const chapter = Number(entry.story_chapter);
+    if (!Number.isInteger(chapter) || chapter < 1) continue;
+    if (isZoneWaterCode(state.grid[y][x])) continue; // 海は塗れない(壊れた入力の防御)
+    maxChapter = Math.max(maxChapter, chapter);
+    state.storyGrid[y][x] = storyChapterCode(chapter);
+    imported++;
+  }
+  if (maxChapter > STORY_CHAPTERS.length) setStoryChapterCount(maxChapter);
+  setActiveLayer("story");
+  setMessage(`ストーリーレイヤーを読み込みました(STORYリージョン ${imported} 件)。`);
+}
+
 function importZoneJson(text) {
   let data;
   try {
@@ -4432,6 +4786,7 @@ function buildMapSetPayload() {
   sanitizeStateGrid();
   ensureZoneGrid();
   ensureTierGrid();
+  ensureStoryGrid();
   return {
     format: "blockland-map-set",
     version: 1,
@@ -4441,6 +4796,7 @@ function buildMapSetPayload() {
     biome: { scheme: "geo-v1", rows: state.grid.map((row) => row.join("")) },
     zone: { scheme: "zone-map-v1", rows: state.zoneGrid.map((row) => row.join("")) },
     tier: { scheme: TIER_SCHEME, rows: state.tierGrid.map((row) => row.join("")) },
+    story: { scheme: STORY_SCHEME, rows: state.storyGrid.map((row) => row.join("")) },
   };
 }
 
@@ -4523,7 +4879,7 @@ async function exportMapSetAs() {
   setMessage(`プロジェクトをダウンロードしました（${name}）`);
 }
 
-// .blmap を読み込み、レイヤー1・2を同時に復元。成功時 true。
+// .blmap を読み込み、レイヤー1〜4を同時に復元(3・4は任意キーで後方互換)。成功時 true。
 function importMapSet(text, title = "プロジェクト") {
   let data;
   try {
@@ -4535,6 +4891,7 @@ function importMapSet(text, title = "プロジェクト") {
   const brows = data.biome?.rows;
   const zrows = data.zone?.rows;
   const trows = data.tier?.rows; // レイヤー3は任意(旧 .blmap は持たない)
+  const srows = data.story?.rows; // レイヤー4も任意(旧 .blmap は持たない)
   if (!Array.isArray(brows) || brows.length === 0) {
     setMessage(".blmap にバイオームデータがありません。");
     return false;
@@ -4574,6 +4931,20 @@ function importMapSet(text, title = "プロジェクト") {
         if (tierByCode.has(code)) state.tierGrid[y][x] = code;
       }
     }
+  }
+  // story をレイヤー4へ(無ければ全面未塗りのまま = 旧 .blmap との後方互換)
+  state.storyGrid = [];
+  ensureStoryGrid();
+  if (Array.isArray(srows)) {
+    for (let y = 0; y < state.height; y++) {
+      const row = srows[y];
+      if (typeof row !== "string") continue;
+      for (let x = 0; x < state.width; x++) {
+        const code = row.slice(x * 3, x * 3 + 3);
+        if (storyByCode.has(code)) state.storyGrid[y][x] = code;
+      }
+    }
+    growStoryChaptersToFit(state.storyGrid);
   }
   clearSelection();
   invalidateCoverageIfShown();
@@ -4689,10 +5060,34 @@ function bindEvents() {
   if (els.layerBiomeBtn) els.layerBiomeBtn.addEventListener("click", () => setActiveLayer("biome"));
   if (els.layerZoneBtn) els.layerZoneBtn.addEventListener("click", () => setActiveLayer("zone"));
   if (els.layerTierBtn) els.layerTierBtn.addEventListener("click", () => setActiveLayer("tier"));
+  if (els.layerStoryBtn) els.layerStoryBtn.addEventListener("click", () => setActiveLayer("story"));
   if (els.zoneTransToggle) els.zoneTransToggle.addEventListener("change", (e) => { state.zoneTransparent = e.target.checked; render(); });
   if (els.zoneBiomeFilter) els.zoneBiomeFilter.addEventListener("change", (e) => { state.zoneBiomeFilter = e.target.value; });
   if (els.exportZoneJsonBtn) els.exportZoneJsonBtn.addEventListener("click", exportZoneJson);
   if (els.exportTierJsonBtn) els.exportTierJsonBtn.addEventListener("click", exportTierJson);
+  if (els.exportStoryJsonBtn) els.exportStoryJsonBtn.addEventListener("click", exportStoryJson);
+  if (els.storyChapterAddBtn) {
+    els.storyChapterAddBtn.addEventListener("click", () => {
+      setStoryChapterCount(STORY_CHAPTERS.length + 1);
+      updateLayerUi();
+      buildPalette();
+      scheduleAutosave();
+    });
+  }
+  if (els.storyChapterRemoveBtn) {
+    els.storyChapterRemoveBtn.addEventListener("click", () => {
+      if (STORY_CHAPTERS.length <= 1) return;
+      const removedCode = storyChapterCode(STORY_CHAPTERS.length);
+      const inUse = state.storyGrid.some((row) => row.includes(removedCode));
+      if (inUse && !window.confirm(
+        `第${STORY_CHAPTERS.length}章は塗られているセルがあります。パレットから外すと選べなくなります(塗り自体は残ります)。よろしいですか？`,
+      )) return;
+      setStoryChapterCount(STORY_CHAPTERS.length - 1);
+      updateLayerUi();
+      buildPalette();
+      scheduleAutosave();
+    });
+  }
   if (els.coverageCheckBtn) els.coverageCheckBtn.addEventListener("click", runCoverageCheck);
   if (els.coverageFixBtn) els.coverageFixBtn.addEventListener("click", autoFixCoverage);
   if (els.coverageFillBtn) els.coverageFillBtn.addEventListener("click", fillUnpaintedCoverage);
@@ -4739,6 +5134,18 @@ function bindEvents() {
       event.target.value = "";
     });
   }
+  if (els.importStoryInput) {
+    els.importStoryInput.addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        importStoryJson(await file.text());
+      } catch (error) {
+        setMessage(error.message || "ストーリーJSONの読込に失敗しました");
+      }
+      event.target.value = "";
+    });
+  }
   if (els.exportMapSetBtn) {
     els.exportMapSetBtn.addEventListener("click", () => {
       exportMapSet().catch((error) => setMessage(error.message || ".blmap の保存に失敗しました"));
@@ -4773,6 +5180,7 @@ function bindEvents() {
   }
   document.getElementById("clearMapBtn").addEventListener("click", clearCurrentMap);
   document.getElementById("clearZoneMapBtn").addEventListener("click", clearZoneMap);
+  document.getElementById("clearStoryMapBtn")?.addEventListener("click", clearStoryMap);
   document.getElementById("applyCanvasSizeBtn").addEventListener("click", () => {
     applyCanvasSize(els.canvasWidthInput.value, els.canvasHeightInput.value);
   });
@@ -5209,6 +5617,7 @@ async function init() {
   }
   ensureZoneGrid();
   ensureTierGrid();
+  ensureStoryGrid();
   if (!documents.size) {
     const id = nextDocumentId();
     documents.set(id, {
@@ -5241,8 +5650,12 @@ async function init() {
       getCell: (x, y) => state.grid[y]?.[x] ?? null,
       getZoneCell: (x, y) => state.zoneGrid[y]?.[x] ?? null,
       getTierCell: (x, y) => state.tierGrid[y]?.[x] ?? null,
+      getStoryCell: (x, y) => state.storyGrid[y]?.[x] ?? null,
+      getStoryChapterCount: () => STORY_CHAPTERS.length,
       mapSetJson: () => JSON.stringify(buildMapSetPayload()),
       loadMapSetJson: (text) => importMapSet(text, "test.blmap"),
+      storyRegionsJson: () => JSON.stringify(buildStoryRegionsPayload()),
+      loadStoryRegionsJson: (text) => importStoryJson(text),
       getLayer: () => state.activeLayer,
       setGrids: (brows, zrows) => {
         state.height = brows.length;
@@ -5250,6 +5663,10 @@ async function init() {
         state.grid = brows.map((r) => { const c = []; for (let i = 0; i < r.length; i += 3) c.push(r.slice(i, i + 3)); return c; });
         state.zoneGrid = zrows.map((r) => { const c = []; for (let i = 0; i < r.length; i += 3) c.push(r.slice(i, i + 3)); return c; });
         ensureTierGrid();
+        // ensureStoryGrid() は寸法が変わらなければ既存の塗りを保持してしまう(zoneGrid は
+        // 上で明示的に丸ごと差し替えている)。setGrids はテスト用に「まっさらな状態」を
+        // 期待する呼び出しのため、storyGrid も明示的に空へ差し替える。
+        state.storyGrid = createGrid(state.width, state.height, STORY_UNPAINTED);
         setActiveLayer("zone");
         resizeCanvases();
         render();
@@ -5271,6 +5688,7 @@ async function init() {
         state.grid = rows.map((row) => chunkString(row, 3));
         state.zoneGrid = createGrid(state.width, state.height, ZONE_UNPAINTED);
         state.tierGrid = createGrid(state.width, state.height, TIER_UNPAINTED);
+        state.storyGrid = createGrid(state.width, state.height, STORY_UNPAINTED);
         state.activeLayer = "biome";
         state.selection = null;
         state.pendingSelectionEdit = null;
