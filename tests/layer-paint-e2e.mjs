@@ -71,6 +71,10 @@ async function dragCrop(page, x0, y0, x1, y1) {
   await page.mouse.up();
 }
 
+async function dragPaint(page, x0, y0, x1, y1) {
+  await dragCrop(page, x0, y0, x1, y1);
+}
+
 const server = spawn("python3", ["-m", "http.server", String(PORT)], {
   cwd: "/Users/nakashima/works/map_maker",
   stdio: "ignore",
@@ -103,6 +107,19 @@ try {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }, tool);
   }
+
+  // Layer 2 eraser must not stick when switching back to layer 1 (drag paint regression).
+  await setTool("zone-erase");
+  await page.locator("#layerZoneBtn").click();
+  await page.locator("#layerBiomeBtn").click();
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getTool()), "paint");
+  await page.locator('.palette-row[data-code="PLN"]').click();
+  await dragPaint(page, 90, 90, 95, 90);
+  assert.deepEqual(
+    await page.evaluate(() => [90, 91, 92, 93, 94, 95].map((x) => window.__mapMakerTest.getCell(x, 90))),
+    ["PLN", "PLN", "PLN", "PLN", "PLN", "PLN"],
+    "レイヤー1へ戻したあとドラッグ描画できる",
+  );
 
   await setTool("crop");
   await dragCrop(page, 10, 10, 80, 60);

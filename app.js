@@ -270,15 +270,10 @@ for (const set of Object.values(COV.zok)) {
 // 実際の区画タイリングは blockland/tools/gen_parcels.py が生成する(本ツールは帯を指定するだけ)。
 const TIER_UNPAINTED = "___";
 const TIER_SCHEME = "parcel-tier-v1";
-// align = 整列の刻み(アンカーは rx % align == 0)、span = 外接矩形の一辺、
-// cut = 外接矩形から除くセル。C12 は 4×4 の四隅を除いた12リージョン(design §21.2 v3.15)。
 const PARCEL_TIERS = [
-  { code: "C12", jp: "超大都市中心部(12px帯)", color: "#8e24aa", group: "区画ティア",
-    align: 4, span: 4, regions: 12, cutCorners: true },
-  { code: "C09", jp: "大都市中心部(9px帯)", color: "#d81b60", group: "区画ティア",
-    align: 3, span: 3, regions: 9, cutCorners: false },
-  { code: "C04", jp: "大都市外縁(4px帯)", color: "#fb8c00", group: "区画ティア",
-    align: 2, span: 2, regions: 4, cutCorners: false },
+  { code: "C12", jp: "超大都市中心部", color: "#8e24aa", group: "区画ティア" },
+  { code: "C09", jp: "大都市中心部", color: "#d81b60", group: "区画ティア" },
+  { code: "C04", jp: "大都市外縁", color: "#fb8c00", group: "区画ティア" },
 ];
 const tierByCode = new Map(PARCEL_TIERS.map((tier) => [tier.code, tier]));
 
@@ -327,6 +322,10 @@ function isWaterCell(x, y) {
   // レイヤー2の塗り可否判定用。棚氷(ISH)など roam>0 の陸は塗れるよう除外する。
   return isZoneWaterBiome(biomeByCode.get(state.grid?.[y]?.[x]));
 }
+function isTierWaterCell(x, y) {
+  // レイヤー3: 海洋・湖など水系バイオーム上はスタンプ不可(1pxでも重なれば拒否)。
+  return isWaterBiome(biomeByCode.get(state.grid?.[y]?.[x]));
+}
 // zoneGrid をレイヤー1の寸法に合わせる(重なる範囲は保持・不足は未塗りで補う)。
 function ensureZoneGrid() {
   const next = [];
@@ -373,11 +372,14 @@ const TOOL_VALUES = new Set(["paint", "fill", "picker", "guide", "pan", "select"
 const LAYER_VALUES = new Set(["biome", "zone", "tier"]);
 // レイヤー2・3(重なり塗りレイヤー)で使えるツール。それ以外はレイヤー1専用。
 const OVERLAY_TOOLS = new Set(["paint", "fill", "picker", "pan", "zone-erase", "zone-magic-erase"]);
-// レイヤー3はブロック単位のスタンプ。塗りつぶしとブラシ型消しゴムは持たない
-// (消すのはマジック消しゴムだけ = 都市を丸ごと消す操作に限定する)。
-const TIER_TOOLS = new Set(["paint", "picker", "pan", "zone-magic-erase"]);
 function toolsForActiveLayer() {
-  return isTierLayer() ? TIER_TOOLS : OVERLAY_TOOLS;
+  if (isOverlayLayer()) return OVERLAY_TOOLS;
+  return TOOL_VALUES;
+}
+function normalizeToolForActiveLayer() {
+  if (toolsForActiveLayer().has(state.tool)) return false;
+  state.tool = "paint";
+  return true;
 }
 let autosaveTimer = null;
 let autosaveWriteChain = Promise.resolve();
@@ -683,9 +685,7 @@ function restoreDocumentState(documentRecord) {
   els.zoneTransToggle.checked = state.zoneTransparent;
   buildZoneBiomeFilter();
   if (els.zoneBiomeFilter) els.zoneBiomeFilter.value = state.zoneBiomeFilter || "";
-  if (isOverlayLayer() && !toolsForActiveLayer().has(state.tool)) {
-    state.tool = "paint";
-  }
+  normalizeToolForActiveLayer();
   updateLayerUi();
   buildPalette();
   renderReplaceRules();
@@ -1379,12 +1379,8 @@ function updateInfo() {
   els.selectedInfo.textContent = selected
     ? `選択: ${selectedCode} ${selected.jp}`
     : `選択: ${selectedCode ?? "-"}`;
-  if (isTierLayer()) {
-    els.brushSizeLabel.textContent = `${tierStampLabel()} 固定 / ${state.selectedTierCode}`;
-  } else {
-    const shape = getBrushShape(state.brushSize);
-    els.brushSizeLabel.textContent = `${state.brushSize} (${shape.label})`;
-  }
+  const shape = getBrushShape(state.brushSize);
+  els.brushSizeLabel.textContent = `${state.brushSize} (${shape.label})`;
   els.zoomLabel.textContent = `${state.zoom}x`;
   els.noiseRadiusLabel.textContent = els.noiseRadius.value;
   els.noiseDensityLabel.textContent = `${els.noiseDensity.value}%`;
@@ -1631,7 +1627,7 @@ function resizeCanvases(centerScroll = true) {
 
 function renderedPixelColor(x, y) {
   const biome = biomeByCode.get(state.grid[y][x]) ?? biomeByCode.get("OCN");
-  if (!isZoneLayer()) {
+  if (!isOverlayLayer()) {
     const rgb = hexToRgb(biome.color);
     const dim = state.highlight.size > 0 && !state.highlight.has(state.grid[y][x]);
     return dim
@@ -2722,7 +2718,7 @@ function redo() {
 function canPaint(x, y) {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
   if (isTierLayer()) {
-    // レイヤー3は水域マスク・限定塗りを持たない(非売セルの除外は gen_parcels.py の責務)。
+    if (isTierWaterCell(x, y)) return false;
     return !state.tierMask.has(state.tierGrid[y]?.[x]);
   }
   if (isZoneLayer()) {
@@ -2797,10 +2793,9 @@ function syncToolUi() {
 }
 
 function syncBrushSizeUi() {
-  const locked = isTierLayer(); // レイヤー3はティアが塗り単位を決めるため従来のペンサイズは使わない
   for (const button of els.brushSizeField.querySelectorAll("[data-brush-size]")) {
-    button.classList.toggle("active", !locked && Number(button.dataset.brushSize) === state.brushSize);
-    button.disabled = locked;
+    button.classList.toggle("active", Number(button.dataset.brushSize) === state.brushSize);
+    button.disabled = false;
   }
 
   syncCanvasCursor();
@@ -2818,16 +2813,6 @@ function updateBrushCursor(point) {
     return;
   }
   const isBrushTool = state.tool === "paint" || (isOverlayLayer() && state.tool === "zone-erase");
-  if (isTierLayer()) {
-    // 塗りは整列ブロック単位なので、実際に置かれる範囲をそのまま出す
-    if (state.optionKeyHeld || state.tool !== "paint") {
-      hideBrushCursor();
-      return;
-    }
-    hideBrushCursor(); // C12 は非正方形なのでガイドキャンバスに実セルを描く
-    renderGuide();
-    return;
-  }
   if (state.optionKeyHeld || !isBrushTool || state.brushSize === 1) {
     hideBrushCursor();
     return;
@@ -2858,11 +2843,6 @@ function renderBrushCursor() {
   if (!state.lastCanvasPoint || state.replacePreviewActive || state.optionKeyHeld || !isBrushTool) {
     return;
   }
-  if (isTierLayer()) {
-    if (state.tool !== "paint") return;
-    drawGuideCells(tierBlockCells(state.lastCanvasPoint.x, state.lastCanvasPoint.y, state.selectedTierCode));
-    return;
-  }
   if (state.brushSize <= 4) return;
 
   drawGuideCells(brushPaintCells(state.lastCanvasPoint.x, state.lastCanvasPoint.y, state.brushSize));
@@ -2888,59 +2868,7 @@ function drawGuideCells(cells) {
   guideCtx.restore();
 }
 
-// レイヤー3の塗り単位。クリック位置を含む、世界原点に整列した side×side ブロックを返す。
-// 整列させるのは blockland/tools/gen_parcels.py が同じアンカー(rx%side==0)で
-// タイリングするため。ここでずれた塗りは区画にならない。
-function tierBlockCells(cx, cy, tierCode) {
-  const tier = tierByCode.get(tierCode);
-  if (!tier) return [];
-  const { align, span, cutCorners } = tier;
-  const x0 = Math.floor(cx / align) * align;
-  const y0 = Math.floor(cy / align) * align;
-  if (x0 < 0 || y0 < 0 || x0 + span > state.width || y0 + span > state.height) return [];
-  const cells = [];
-  for (let dy = 0; dy < span; dy++) {
-    for (let dx = 0; dx < span; dx++) {
-      const isCorner = (dx === 0 || dx === span - 1) && (dy === 0 || dy === span - 1);
-      if (cutCorners && isCorner) continue; // 四隅は塗らない = 生成時に 1px 区画になる
-      cells.push({ x: x0 + dx, y: y0 + dy });
-    }
-  }
-  return cells;
-}
-
-// ペンサイズ表示用のラベル(例: 「12 (4×4角削り)」)。
-function tierStampLabel() {
-  const tier = activeTier();
-  if (!tier) return "-";
-  return `${tier.regions} (${tier.span}×${tier.span}${tier.cutCorners ? "角削り" : ""})`;
-}
-
-function activeTier() {
-  return tierByCode.get(state.selectedTierCode) ?? null;
-}
-
-// レイヤー3の塗り: ブロック全体が空いている時だけ丸ごと置く(重ね塗り不可)。
-// 一部でも既に塗られている / 塗れないセルがあれば何もしない(欠けたブロックを作らない)。
-function paintTierBlock(cx, cy, code) {
-  const cells = tierBlockCells(cx, cy, code);
-  if (!cells.length) return false;
-  const grid = state.tierGrid;
-  for (const { x, y } of cells) {
-    if (!canPaint(x, y) || grid[y][x] !== TIER_UNPAINTED) return false;
-  }
-  for (const { x, y } of cells) {
-    grid[y][x] = code;
-    queueMapCellRender(x, y);
-  }
-  return true;
-}
-
 function paintCell(cx, cy, code = getSelectedCode()) {
-  if (isTierLayer()) {
-    paintTierBlock(cx, cy, code);
-    return;
-  }
   const grid = activeGrid();
   for (const { x, y } of brushPaintCells(cx, cy, state.brushSize)) {
     if (!canPaint(x, y)) continue;
@@ -3104,12 +3032,40 @@ function floodFillZoneLayer(x, y) {
   render();
 }
 
+function floodFillTierLayer(x, y) {
+  if (!canPaint(x, y)) return;
+  const from = state.tierGrid[y][x];
+  const to = getSelectedCode();
+  if (from === to) return;
+  pushUndo();
+  const grid = state.tierGrid;
+  const queue = [{ x, y }];
+  const seen = new Set();
+  while (queue.length) {
+    const point = queue.pop();
+    const key = `${point.x},${point.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (point.x < 0 || point.y < 0 || point.x >= state.width || point.y >= state.height) continue;
+    if (grid[point.y][point.x] !== from || !canPaint(point.x, point.y)) continue;
+    grid[point.y][point.x] = to;
+    queue.push({ x: point.x + 1, y: point.y });
+    queue.push({ x: point.x - 1, y: point.y });
+    queue.push({ x: point.x, y: point.y + 1 });
+    queue.push({ x: point.x, y: point.y - 1 });
+  }
+  render();
+}
+
 function floodFill(x, y) {
   if (state.activeLayer === "zone") {
     floodFillZoneLayer(x, y);
     return;
   }
-  if (state.activeLayer === "tier") return; // レイヤー3は塗りつぶし非対応(ブロック単位で塗る)
+  if (state.activeLayer === "tier") {
+    floodFillTierLayer(x, y);
+    return;
+  }
   floodFillBiomeLayer(x, y);
 }
 
@@ -3594,7 +3550,7 @@ const LAYER_HEADINGS = {
 const LAYER_HINTS = {
   biome: "チェックONでハイライト。マスクONの色は塗り替え不可。",
   zone: "レイヤー1を淡色下敷きに、陸だけを地理圏で塗る。海は自動割当。マスクONの地理圏は塗り替え不可。",
-  tier: "主要都市の周辺だけを大区画帯で塗る。塗りは 3×3(C09)/ 2×2(C04)の整列ブロック単位で、重ね塗り不可。消すのはマジック消しゴム。未塗り=通常の1px販売。",
+  tier: "主要都市の周辺だけを大区画帯で塗る。通常のブラシ・塗りつぶし・消しゴムが使える。水系バイオームには塗れない。未塗り=通常の1px販売。",
 };
 
 function updateLayerUi() {
@@ -3609,12 +3565,8 @@ function updateLayerUi() {
   if (els.zoneTransRow) els.zoneTransRow.hidden = !isZoneLayer();
   if (els.zoneFilterRow) els.zoneFilterRow.hidden = !isZoneLayer();
   for (const tool of els.toolField.querySelectorAll("[data-zone-tool]")) {
-    const value = tool.querySelector('input[name="tool"]')?.value;
-    // レイヤー3は「都市を丸ごと消す」マジック消しゴムだけ(ブラシ型は部分消去になるため出さない)
-    tool.hidden = isTierLayer() ? value !== "zone-magic-erase" : !isOverlayLayer();
+    tool.hidden = !isOverlayLayer();
   }
-  const fillTool = els.toolField.querySelector('.tool-option:has(input[name="tool"][value="fill"])');
-  if (fillTool) fillTool.hidden = isTierLayer(); // 塗りつぶしはブロック単位の塗りと両立しない
   if (!isZoneLayer() && state.coverage.showDead) {
     state.coverage.showDead = false;
     if (els.coverageShowToggle) els.coverageShowToggle.checked = false;
@@ -3626,15 +3578,11 @@ function setActiveLayer(layer) {
   state.activeLayer = layer;
   if (layer === "zone") ensureZoneGrid();
   if (layer === "tier") ensureTierGrid();
-  if (isOverlayLayer()) {
-    if (!toolsForActiveLayer().has(state.tool)) {
-      state.tool = "paint";
-      syncToolUi();
-    }
-  }
+  const toolChanged = normalizeToolForActiveLayer();
   updateLayerUi();
   buildPalette();
   syncBrushSizeUi();
+  if (toolChanged) syncToolUi();
   render();
 }
 
