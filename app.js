@@ -71,6 +71,7 @@ import { eraseConnectedZone, eraseZoneCells } from "./zone-erase-logic.js?v=1";
 // 単一メンバーのファミリーは lmin === lmax（固定の明度）。
 const COLOR_FAMILIES = {
   ocean_deep:        { jp: "深海・海洋",           h: 210, s: 55,  lmin: 14, lmax: 44 },
+  ocean_reef:        { jp: "珊瑚礁・暖浅海",       h: 185, s: 58,  lmin: 49, lmax: 49 },
   freshwater:        { jp: "淡水湖",               h: 195, s: 58,  lmin: 45, lmax: 45 },
   saline_water:      { jp: "塩湖",                 h: 200, s: 24,  lmin: 47, lmax: 47 },
   beach:             { jp: "砂浜",                 h: 37,  s: 100, lmin: 85, lmax: 85 },
@@ -169,6 +170,7 @@ const BIOMES = [
   { code: "TRN", name: "ocean_trench", jp: "海溝", color: "#152b40", category: "coastal", elevation: -8000, temp: "cold", humidity: "wet", relief: "rugged", colorFamily: "ocean_deep", note: "深海底の裂け目" },
   { code: "DPO", name: "deep_ocean", jp: "深海", color: "#1b3a67", category: "coastal", elevation: -4000, temp: "cold", humidity: "wet", relief: "rolling", colorFamily: "ocean_deep", note: "光の届かない深海底" },
   { code: "SHF", name: "shelf_sea", jp: "浅海・大陸棚", color: "#1a4b74", category: "coastal", elevation: -100, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "ocean_deep", note: "陸に近い浅い海域" },
+  { code: "CRF", name: "coral_reef", jp: "珊瑚礁", color: "#35b8bd", category: "coastal", elevation: -30, temp: "hot", humidity: "wet", relief: "rugged", colorFamily: "ocean_reef", note: "熱帯・亜熱帯の透明で浅い礁湖・外礁。汎用浅海SHFから珊瑚礁だけを分離する" },
   { code: "OCN", name: "ocean", jp: "海", color: "#3873a8", category: "coastal", elevation: 0, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "ocean_deep", note: "海洋" },
   { code: "MNG", name: "mangrove", jp: "マングローブ", color: "#3d706c", category: "coastal", elevation: 0, temp: "hot", humidity: "wet", relief: "flat", colorFamily: "wetland_mangrove", note: "熱帯の汽水域に茂る林" },
   { code: "BCH", name: "beach", jp: "浜", color: "#ffe1b2", category: "coastal", elevation: 5, temp: "temperate", humidity: "wet", relief: "flat", colorFamily: "beach", note: "砂浜・海岸線" },
@@ -962,7 +964,7 @@ function biomeSelectOptions(selectedCode = "PLN") {
 }
 
 function isOceanDeepBiome(biome) {
-  return Boolean(biome && biome.colorFamily === "ocean_deep");
+  return Boolean(biome && (biome.colorFamily === "ocean_deep" || biome.colorFamily === "ocean_reef"));
 }
 
 function isOceanDeepCode(code) {
