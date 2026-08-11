@@ -321,6 +321,21 @@ h2 {
   min-width: 0;
 }
 
+.tier-city-label-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.tier-city-label-row[hidden] {
+  display: none;
+}
+
+.tier-city-label-row .cov-toggle {
+  margin: 0;
+}
+
 .cov-result {
   font-size: 12px;
   margin-top: 6px;

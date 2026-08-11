@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Blockland Map Maker</title>
-  <link rel="stylesheet" href="./styles.css?v=22">
+  <link rel="stylesheet" href="./styles.css?v=24">
 </head>
 <body>
   <div id="app">
@@ -66,6 +66,15 @@
             <button id="storyChapterAddBtn" type="button">+ 章を追加</button>
             <button id="storyChapterRemoveBtn" type="button">− 最終章を外す</button>
           </div>
+        </div>
+        <div id="tierCityLabelRow" class="tier-city-label-row" hidden>
+          <label class="cov-toggle"><input id="cityLabelToggle" type="checkbox"> 都市名タグを表示(px上に町名を重ねる)</label>
+          <div class="row">
+            <label class="file-btn" for="importCityLabelsInput">座標CSVを読込</label>
+            <input id="importCityLabelsInput" type="file" accept=".csv,text/csv" hidden>
+            <button id="clearCityLabelsBtn" type="button" title="読み込んだタグを消す">クリア</button>
+          </div>
+          <p class="hint" id="cityLabelCount">docs/parcel_tier_layer3_coordinates.csv をそのまま読み込めます(CityOrMetro/MapX/MapZ列を使用)。表示専用でエクスポートには含まれません。</p>
         </div>
         <p class="hint" id="paletteHint">チェックONでハイライト。マスクONの色は塗り替え不可。</p>
         <div id="coveragePanel" class="coverage-panel" hidden>
@@ -399,6 +408,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=22"></script>
+  <script type="module" src="./app.js?v=24"></script>
 </body>
 </html>
