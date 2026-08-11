@@ -493,8 +493,9 @@ const state = {
   selectedStoryCode: "S01",
   storyMask: new Set(), // レイヤー4(ストーリー)で塗り替え不可にする章コード
   storyChapterCount: STORY_DEFAULT_CHAPTER_COUNT,
-  cityLabels: [], // レイヤー3のQA用オーバーレイ(pxへの町名タグ)。CSV読込のみ・保存/出力には含めない
+  cityLabels: [], // レイヤー3のQA用オーバーレイ(pxへの町名タグ)。CSV読込+手入力。保存/出力には含めない
   showCityLabels: false,
+  pickingLabelPoint: false, // 「地図で選択」モード中(次のcanvasクリックを座標取得に使う)
 
   coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
   coordMarker: null, // 座標一覧から選んだセルを示す一時マーカー {x,y}
@@ -562,6 +563,12 @@ const els = {
   importCityLabelsInput: document.getElementById("importCityLabelsInput"),
   cityLabelCount: document.getElementById("cityLabelCount"),
   clearCityLabelsBtn: document.getElementById("clearCityLabelsBtn"),
+  cityLabelNameInput: document.getElementById("cityLabelNameInput"),
+  cityLabelXInput: document.getElementById("cityLabelXInput"),
+  cityLabelZInput: document.getElementById("cityLabelZInput"),
+  cityLabelPickBtn: document.getElementById("cityLabelPickBtn"),
+  cityLabelAddBtn: document.getElementById("cityLabelAddBtn"),
+  cityLabelList: document.getElementById("cityLabelList"),
   exportZoneJsonBtn: document.getElementById("exportZoneJsonBtn"),
   importZoneInput: document.getElementById("importZoneInput"),
   importTierInput: document.getElementById("importTierInput"),
@@ -3831,6 +3838,7 @@ function updateLayerUi() {
 
 function setActiveLayer(layer) {
   if (!LAYER_VALUES.has(layer)) return;
+  if (layer !== "tier" && state.pickingLabelPoint) stopPickingLabelPoint();
   state.activeLayer = layer;
   if (layer === "zone") ensureZoneGrid();
   if (layer === "tier") ensureTierGrid();
@@ -4131,27 +4139,122 @@ function importCityLabelsCsv(text) {
       country: idx.country >= 0 ? (r[idx.country] ?? "").trim() : "",
       tier: idx.tier >= 0 ? (r[idx.tier] ?? "").trim() : "",
       category: idx.category >= 0 ? (r[idx.category] ?? "").trim() : "",
+      manual: false,
     });
   }
   state.cityLabels = labels;
   state.showCityLabels = true;
   if (els.cityLabelToggle) els.cityLabelToggle.checked = true;
-  const summary = outOfRange
-    ? `${labels.length}都市を読み込みました(現在のマップ範囲外 ${outOfRange}件は除外)。`
-    : `${labels.length}都市を読み込みました。`;
-  if (els.cityLabelCount) els.cityLabelCount.textContent = summary;
-  setMessage(summary);
+  renderCityLabelList();
+  updateCityLabelSummary(outOfRange ? `現在のマップ範囲外 ${outOfRange}件は除外しました。` : "");
   renderGuide();
 }
 
 function clearCityLabels() {
   state.cityLabels = [];
   state.showCityLabels = false;
+  state.pickingLabelPoint = false;
   if (els.cityLabelToggle) els.cityLabelToggle.checked = false;
-  if (els.cityLabelCount) {
-    els.cityLabelCount.textContent = "docs/parcel_tier_layer3_coordinates.csv をそのまま読み込めます(CityOrMetro/MapX/MapZ列を使用)。表示専用でエクスポートには含まれません。";
+  if (els.cityLabelPickBtn) {
+    els.cityLabelPickBtn.textContent = "地図で選択";
+    els.cityLabelPickBtn.classList.remove("active");
   }
+  renderCityLabelList();
+  updateCityLabelSummary();
   renderGuide();
+}
+
+// 常時表示のサマリー行(件数)。extraNote があれば末尾に添える(CSV読込時の範囲外件数など)。
+function updateCityLabelSummary(extraNote) {
+  if (!els.cityLabelCount) return;
+  const total = state.cityLabels.length;
+  if (total === 0) {
+    els.cityLabelCount.textContent =
+      "docs/parcel_tier_layer3_coordinates.csv をそのまま読み込めます(CityOrMetro/MapX/MapZ列を使用)。下のフォームで1件ずつ手入力もできます。表示専用でエクスポートには含まれません。";
+    return;
+  }
+  const manual = state.cityLabels.filter((l) => l.manual).length;
+  const base = manual ? `${total}件を表示中(手入力 ${manual}件を含む)。` : `${total}件を表示中。`;
+  els.cityLabelCount.textContent = extraNote ? `${base} ${extraNote}` : `${base} 表示専用でエクスポートには含まれません。`;
+}
+
+// 読み込み済み/手入力済みの都市ラベルを一覧表示する。チップをクリックすると1件削除。
+function renderCityLabelList() {
+  if (!els.cityLabelList) return;
+  els.cityLabelList.innerHTML = "";
+  if (!state.cityLabels.length) {
+    els.cityLabelList.hidden = true;
+    return;
+  }
+  els.cityLabelList.hidden = false;
+  const frag = document.createDocumentFragment();
+  state.cityLabels.forEach((label, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "city-label-chip";
+    btn.dataset.index = String(i);
+    btn.title = "クリックでこの1件を削除";
+    btn.textContent = `${label.manual ? "✎ " : ""}${label.name} (${label.x}, ${label.z})`;
+    frag.appendChild(btn);
+  });
+  els.cityLabelList.appendChild(frag);
+}
+
+function removeCityLabelAt(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= state.cityLabels.length) return;
+  state.cityLabels.splice(index, 1);
+  renderCityLabelList();
+  updateCityLabelSummary();
+  renderGuide();
+}
+
+// フォームの都市名/X/Zから1件を手入力で追加する。CSV読込とマージできる(既存の読込結果は消さない)。
+function addManualCityLabel() {
+  const name = (els.cityLabelNameInput?.value ?? "").trim();
+  const xRaw = els.cityLabelXInput?.value ?? "";
+  const zRaw = els.cityLabelZInput?.value ?? "";
+  if (!name) {
+    setMessage("都市名を入力してください。");
+    return;
+  }
+  const x = Math.round(Number(xRaw));
+  const z = Math.round(Number(zRaw));
+  if (xRaw === "" || zRaw === "" || !Number.isFinite(x) || !Number.isFinite(z)) {
+    setMessage("X/Zに数値を入力してください(「地図で選択」でも取得できます)。");
+    return;
+  }
+  if (x < 0 || z < 0 || x >= state.width || z >= state.height) {
+    setMessage(`(${x}, ${z}) は現在のマップ範囲外です(0〜${state.width - 1}, 0〜${state.height - 1})。`);
+    return;
+  }
+  state.cityLabels.push({ x, z, name, country: "", tier: "", category: "", manual: true });
+  state.showCityLabels = true;
+  if (els.cityLabelToggle) els.cityLabelToggle.checked = true;
+  if (els.cityLabelNameInput) els.cityLabelNameInput.value = "";
+  if (els.cityLabelXInput) els.cityLabelXInput.value = "";
+  if (els.cityLabelZInput) els.cityLabelZInput.value = "";
+  renderCityLabelList();
+  updateCityLabelSummary();
+  setMessage(`「${name}」を (${x}, ${z}) へ追加しました。`);
+  renderGuide();
+}
+
+// 「地図で選択」モード: 次のcanvasクリックをタグ追加フォームのX/Zへ流用し、塗りは実行しない。
+function startPickingLabelPoint() {
+  state.pickingLabelPoint = true;
+  if (els.cityLabelPickBtn) {
+    els.cityLabelPickBtn.textContent = "地図をクリック…(Escで取消)";
+    els.cityLabelPickBtn.classList.add("active");
+  }
+  setMessage("地図上をクリックして座標を取得してください。");
+}
+
+function stopPickingLabelPoint() {
+  state.pickingLabelPoint = false;
+  if (els.cityLabelPickBtn) {
+    els.cityLabelPickBtn.textContent = "地図で選択";
+    els.cityLabelPickBtn.classList.remove("active");
+  }
 }
 
 function renderReplaceRules() {
@@ -5236,6 +5339,46 @@ function bindEvents() {
       event.target.value = "";
     });
   }
+  if (els.cityLabelAddBtn) els.cityLabelAddBtn.addEventListener("click", addManualCityLabel);
+  if (els.cityLabelPickBtn) {
+    els.cityLabelPickBtn.addEventListener("click", () => {
+      if (state.pickingLabelPoint) stopPickingLabelPoint();
+      else startPickingLabelPoint();
+    });
+  }
+  for (const input of [els.cityLabelNameInput, els.cityLabelXInput, els.cityLabelZInput]) {
+    if (!input) continue;
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addManualCityLabel();
+      }
+    });
+  }
+  if (els.cityLabelList) {
+    els.cityLabelList.addEventListener("click", (event) => {
+      const chip = event.target.closest(".city-label-chip");
+      if (!chip) return;
+      removeCityLabelAt(Number(chip.dataset.index));
+    });
+  }
+  // 「地図で選択」モード中は次のcanvasクリックを座標取得に使い、通常の塗り操作へ渡さない。
+  // ペイントのpointerdownより先に処理させるため capture フェーズで登録する。
+  canvas.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!state.pickingLabelPoint || !isTierLayer()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const point = canvasPoint(event);
+      if (els.cityLabelXInput) els.cityLabelXInput.value = String(point.x);
+      if (els.cityLabelZInput) els.cityLabelZInput.value = String(point.y);
+      stopPickingLabelPoint();
+      setMessage(`(${point.x}, ${point.y}) を選択しました。都市名を入力して追加してください。`);
+      if (els.cityLabelNameInput) els.cityLabelNameInput.focus();
+    },
+    true,
+  );
   if (els.importStoryInput) {
     els.importStoryInput.addEventListener("change", async (event) => {
       const file = event.target.files[0];
@@ -5320,6 +5463,11 @@ function bindEvents() {
       updateScaleInteractionFromPointer(true);
     }
     if (event.key === "Escape") {
+      if (state.pickingLabelPoint) {
+        stopPickingLabelPoint();
+        setMessage("座標取得をキャンセルしました。");
+        return;
+      }
       if (els.coordModal && !els.coordModal.hidden) {
         hideCoordList();
         return;

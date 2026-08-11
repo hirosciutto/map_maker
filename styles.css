@@ -336,6 +336,47 @@ h2 {
   margin: 0;
 }
 
+.tier-city-label-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.city-label-name-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.city-label-coord-input {
+  width: 64px;
+  min-width: 0;
+}
+
+#cityLabelPickBtn.active {
+  background: var(--accent);
+  color: #101418;
+}
+
+.city-label-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+  margin-top: 2px;
+}
+
+.city-label-list[hidden] {
+  display: none;
+}
+
+.city-label-chip {
+  font-size: 11px;
+  text-align: left;
+  padding: 4px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
 .cov-result {
   font-size: 12px;
   margin-top: 6px;

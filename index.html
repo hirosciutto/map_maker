@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Blockland Map Maker</title>
-  <link rel="stylesheet" href="./styles.css?v=24">
+  <link rel="stylesheet" href="./styles.css?v=25">
 </head>
 <body>
   <div id="app">
@@ -75,6 +75,20 @@
             <button id="clearCityLabelsBtn" type="button" title="読み込んだタグを消す">クリア</button>
           </div>
           <p class="hint" id="cityLabelCount">docs/parcel_tier_layer3_coordinates.csv をそのまま読み込めます(CityOrMetro/MapX/MapZ列を使用)。表示専用でエクスポートには含まれません。</p>
+          <div class="tier-city-label-manual">
+            <div class="row">
+              <input id="cityLabelNameInput" type="text" placeholder="都市名" class="city-label-name-input">
+            </div>
+            <div class="row">
+              <input id="cityLabelXInput" type="number" placeholder="X" class="city-label-coord-input">
+              <input id="cityLabelZInput" type="number" placeholder="Z" class="city-label-coord-input">
+              <button id="cityLabelPickBtn" type="button" title="地図をクリックして座標を取得">地図で選択</button>
+            </div>
+            <div class="row">
+              <button id="cityLabelAddBtn" type="button">タグを1件追加</button>
+            </div>
+          </div>
+          <div id="cityLabelList" class="city-label-list" hidden></div>
         </div>
         <p class="hint" id="paletteHint">チェックONでハイライト。マスクONの色は塗り替え不可。</p>
         <div id="coveragePanel" class="coverage-panel" hidden>
@@ -408,6 +422,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=24"></script>
+  <script type="module" src="./app.js?v=25"></script>
 </body>
 </html>
