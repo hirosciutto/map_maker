@@ -493,6 +493,8 @@ const state = {
   selectedStoryCode: "S01",
   storyMask: new Set(), // レイヤー4(ストーリー)で塗り替え不可にする章コード
   storyChapterCount: STORY_DEFAULT_CHAPTER_COUNT,
+  cityLabels: [], // レイヤー3のQA用オーバーレイ(pxへの町名タグ)。CSV読込のみ・保存/出力には含めない
+  showCityLabels: false,
 
   coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
   coordMarker: null, // 座標一覧から選んだセルを示す一時マーカー {x,y}
@@ -555,6 +557,11 @@ const els = {
   zoneTransToggle: document.getElementById("zoneTransToggle"),
   zoneFilterRow: document.getElementById("zoneFilterRow"),
   zoneBiomeFilter: document.getElementById("zoneBiomeFilter"),
+  tierCityLabelRow: document.getElementById("tierCityLabelRow"),
+  cityLabelToggle: document.getElementById("cityLabelToggle"),
+  importCityLabelsInput: document.getElementById("importCityLabelsInput"),
+  cityLabelCount: document.getElementById("cityLabelCount"),
+  clearCityLabelsBtn: document.getElementById("clearCityLabelsBtn"),
   exportZoneJsonBtn: document.getElementById("exportZoneJsonBtn"),
   importZoneInput: document.getElementById("importZoneInput"),
   importTierInput: document.getElementById("importTierInput"),
@@ -1954,6 +1961,7 @@ function renderGuide() {
   renderDeadOverlay();
   renderCoordMarker();
   renderCropOverlay();
+  renderCityLabels();
   if (state.guidePoints.length < 2) return;
   guideCtx.save();
   guideCtx.scale(state.zoom, state.zoom);
@@ -3811,6 +3819,7 @@ function updateLayerUi() {
   if (els.zoneFilterRow) els.zoneFilterRow.hidden = !isZoneLayer();
   if (els.storyChapterRow) els.storyChapterRow.hidden = !isStoryLayer();
   if (els.storyChapterCountLabel) els.storyChapterCountLabel.textContent = String(STORY_CHAPTERS.length);
+  if (els.tierCityLabelRow) els.tierCityLabelRow.hidden = !isTierLayer();
   for (const tool of els.toolField.querySelectorAll("[data-zone-tool]")) {
     tool.hidden = !isOverlayLayer();
   }
@@ -4017,6 +4026,132 @@ function renderCoordMarker() {
   guideCtx.lineWidth = 1;
   guideCtx.strokeRect(m.x * step + 0.5, m.y * step + 0.5, step - 1, step - 1);
   guideCtx.restore();
+}
+
+// レイヤー3(区画ティア)のQA用オーバーレイ: CSVから読み込んだ都市名をpx上に重ねて表示する。
+// tierGrid/blmap の一部にはならない(表示専用。保存・出力の対象外)。
+function renderCityLabels() {
+  if (!isTierLayer() || !state.showCityLabels || !state.cityLabels.length) return;
+  const step = state.zoom;
+  guideCtx.save();
+  guideCtx.textBaseline = "middle";
+  guideCtx.font = `${Math.max(10, Math.min(13, step))}px sans-serif`;
+  for (const label of state.cityLabels) {
+    if (label.x < 0 || label.z < 0 || label.x >= state.width || label.z >= state.height) continue;
+    const cx = (label.x + 0.5) * step;
+    const cy = (label.z + 0.5) * step;
+
+    guideCtx.beginPath();
+    guideCtx.arc(cx, cy, Math.max(2, step * 0.2), 0, Math.PI * 2);
+    guideCtx.fillStyle = "rgba(255, 255, 255, 0.95)";
+    guideCtx.fill();
+    guideCtx.lineWidth = 1;
+    guideCtx.strokeStyle = "rgba(15, 15, 15, 0.9)";
+    guideCtx.stroke();
+
+    const tx = cx + Math.max(5, step * 0.45);
+    const ty = cy;
+    guideCtx.lineWidth = 3;
+    guideCtx.lineJoin = "round";
+    guideCtx.strokeStyle = "rgba(8, 8, 8, 0.85)";
+    guideCtx.strokeText(label.name, tx, ty);
+    guideCtx.fillStyle = "#ffffff";
+    guideCtx.fillText(label.name, tx, ty);
+  }
+  guideCtx.restore();
+}
+
+// RFC4180寄りの簡易CSVパーサ(引用符内のカンマ・改行・""エスケープに対応)。
+// "United States, Washington, D.C." のような引用符内カンマを含む列を扱うために必要。
+function parseCsvText(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  const pushField = () => { row.push(field); field = ""; };
+  const pushRow = () => { pushField(); rows.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += c;
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === ",") {
+      pushField();
+    } else if (c === "\n") {
+      pushRow();
+    } else if (c === "\r") {
+      // \r\n は次の \n 側で改行処理するため無視
+    } else {
+      field += c;
+    }
+  }
+  if (field.length > 0 || row.length > 0) pushRow();
+  return rows.filter((r) => !(r.length === 1 && r[0] === ""));
+}
+
+// docs/parcel_tier_layer3_coordinates.csv をそのまま読み込み、pxへ都市名タグを重ねる。
+// 列順に依存しないようヘッダー名で解決する(CityOrMetro/MapX/MapZ が必須、他は任意)。
+function importCityLabelsCsv(text) {
+  const rows = parseCsvText(text);
+  if (!rows.length) {
+    setMessage("CSVが空です。");
+    return;
+  }
+  const header = rows[0].map((h) => h.trim());
+  const idx = {
+    country: header.indexOf("Country"),
+    name: header.indexOf("CityOrMetro"),
+    tier: header.indexOf("Tier"),
+    category: header.indexOf("Category"),
+    x: header.indexOf("MapX"),
+    z: header.indexOf("MapZ"),
+  };
+  if (idx.name < 0 || idx.x < 0 || idx.z < 0) {
+    setMessage("CSVの列が想定と異なります(CityOrMetro / MapX / MapZ が必要)。docs/parcel_tier_layer3_coordinates.csv をそのまま指定してください。");
+    return;
+  }
+  const labels = [];
+  let outOfRange = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || r.length < 2) continue;
+    const name = (r[idx.name] ?? "").trim();
+    const x = Number(r[idx.x]);
+    const z = Number(r[idx.z]);
+    if (!name || !Number.isFinite(x) || !Number.isFinite(z)) continue;
+    if (x < 0 || z < 0 || x >= state.width || z >= state.height) { outOfRange++; continue; }
+    labels.push({
+      x,
+      z,
+      name,
+      country: idx.country >= 0 ? (r[idx.country] ?? "").trim() : "",
+      tier: idx.tier >= 0 ? (r[idx.tier] ?? "").trim() : "",
+      category: idx.category >= 0 ? (r[idx.category] ?? "").trim() : "",
+    });
+  }
+  state.cityLabels = labels;
+  state.showCityLabels = true;
+  if (els.cityLabelToggle) els.cityLabelToggle.checked = true;
+  const summary = outOfRange
+    ? `${labels.length}都市を読み込みました(現在のマップ範囲外 ${outOfRange}件は除外)。`
+    : `${labels.length}都市を読み込みました。`;
+  if (els.cityLabelCount) els.cityLabelCount.textContent = summary;
+  setMessage(summary);
+  renderGuide();
+}
+
+function clearCityLabels() {
+  state.cityLabels = [];
+  state.showCityLabels = false;
+  if (els.cityLabelToggle) els.cityLabelToggle.checked = false;
+  if (els.cityLabelCount) {
+    els.cityLabelCount.textContent = "docs/parcel_tier_layer3_coordinates.csv をそのまま読み込めます(CityOrMetro/MapX/MapZ列を使用)。表示専用でエクスポートには含まれません。";
+  }
+  renderGuide();
 }
 
 function renderReplaceRules() {
@@ -5078,6 +5213,25 @@ function bindEvents() {
         importTierJson(await file.text());
       } catch (error) {
         setMessage(error.message || "区画ティアJSONの読込に失敗しました");
+      }
+      event.target.value = "";
+    });
+  }
+  if (els.cityLabelToggle) {
+    els.cityLabelToggle.addEventListener("change", (event) => {
+      state.showCityLabels = event.target.checked;
+      renderGuide();
+    });
+  }
+  if (els.clearCityLabelsBtn) els.clearCityLabelsBtn.addEventListener("click", clearCityLabels);
+  if (els.importCityLabelsInput) {
+    els.importCityLabelsInput.addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        importCityLabelsCsv(await file.text());
+      } catch (error) {
+        setMessage(error.message || "都市ラベルCSVの読込に失敗しました");
       }
       event.target.value = "";
     });
