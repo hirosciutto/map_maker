@@ -377,6 +377,11 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
+.city-label-chip.moved {
+  color: #7ce0ff;
+  border-color: #7ce0ff;
+}
+
 .cov-result {
   font-size: 12px;
   margin-top: 6px;

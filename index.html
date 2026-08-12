@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Blockland Map Maker</title>
-  <link rel="stylesheet" href="./styles.css?v=25">
+  <link rel="stylesheet" href="./styles.css?v=27">
 </head>
 <body>
   <div id="app">
@@ -72,6 +72,7 @@
           <div class="row">
             <label class="file-btn" for="importCityLabelsInput">座標CSVを読込</label>
             <input id="importCityLabelsInput" type="file" accept=".csv,text/csv" hidden>
+            <button id="exportCityLabelsBtn" type="button" title="現在のタグ位置を座標CSVとして書き出す">CSVへ書き出し</button>
             <button id="clearCityLabelsBtn" type="button" title="読み込んだタグを消す">クリア</button>
           </div>
           <p class="hint" id="cityLabelCount">docs/parcel_tier_layer3_coordinates.csv をそのまま読み込めます(CityOrMetro/MapX/MapZ列を使用)。表示専用でエクスポートには含まれません。</p>
@@ -422,6 +423,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=25"></script>
+  <script type="module" src="./app.js?v=27"></script>
 </body>
 </html>
