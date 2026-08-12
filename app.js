@@ -496,6 +496,9 @@ const state = {
   cityLabels: [], // レイヤー3のQA用オーバーレイ(pxへの町名タグ)。CSV読込+手入力。保存/出力には含めない
   showCityLabels: false,
   pickingLabelPoint: false, // 「地図で選択」モード中(次のcanvasクリックを座標取得に使う)
+  cityLabelCsvHeader: null, // 読み込んだCSVのヘッダー(エクスポートで同じ列構成を復元するため)
+  cityLabelCsvIdx: null,
+  draggingLabel: null, // タグのドラッグ移動中 {index, moved}
 
   coverage: { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} },
   coordMarker: null, // 座標一覧から選んだセルを示す一時マーカー {x,y}
@@ -563,6 +566,7 @@ const els = {
   importCityLabelsInput: document.getElementById("importCityLabelsInput"),
   cityLabelCount: document.getElementById("cityLabelCount"),
   clearCityLabelsBtn: document.getElementById("clearCityLabelsBtn"),
+  exportCityLabelsBtn: document.getElementById("exportCityLabelsBtn"),
   cityLabelNameInput: document.getElementById("cityLabelNameInput"),
   cityLabelXInput: document.getElementById("cityLabelXInput"),
   cityLabelZInput: document.getElementById("cityLabelZInput"),
@@ -2955,6 +2959,17 @@ function syncCanvasCursor() {
     hideBrushCursor();
     return;
   }
+  if (state.draggingLabel) {
+    canvas.style.cursor = "grabbing";
+    hideBrushCursor();
+    return;
+  }
+  // レイヤー3でタグの上に乗っているときは掴めることを示す
+  if (state.lastCanvasPoint && findCityLabelAt(state.lastCanvasPoint) >= 0) {
+    canvas.style.cursor = "grab";
+    hideBrushCursor();
+    return;
+  }
   if (state.optionKeyHeld) {
     canvas.style.cursor = EYEDROPPER_CURSOR;
     hideBrushCursor();
@@ -4044,14 +4059,33 @@ function renderCityLabels() {
   guideCtx.save();
   guideCtx.textBaseline = "middle";
   guideCtx.font = `${Math.max(10, Math.min(13, step))}px sans-serif`;
-  for (const label of state.cityLabels) {
-    if (label.x < 0 || label.z < 0 || label.x >= state.width || label.z >= state.height) continue;
+  const draggingIndex = state.draggingLabel?.index ?? -1;
+  state.cityLabels.forEach((label, i) => {
+    if (label.x < 0 || label.z < 0 || label.x >= state.width || label.z >= state.height) return;
     const cx = (label.x + 0.5) * step;
     const cy = (label.z + 0.5) * step;
+    const active = i === draggingIndex;
+    // 移動済みのタグは元位置から線を引き、どれを動かしたか一目で分かるようにする
+    if (label.movedFrom) {
+      const ox = (label.movedFrom.x + 0.5) * step;
+      const oy = (label.movedFrom.z + 0.5) * step;
+      guideCtx.save();
+      guideCtx.setLineDash([4, 3]);
+      guideCtx.lineWidth = 1;
+      guideCtx.strokeStyle = "rgba(120, 220, 255, 0.85)";
+      guideCtx.beginPath();
+      guideCtx.moveTo(ox, oy);
+      guideCtx.lineTo(cx, cy);
+      guideCtx.stroke();
+      guideCtx.beginPath();
+      guideCtx.arc(ox, oy, Math.max(2, step * 0.16), 0, Math.PI * 2);
+      guideCtx.stroke();
+      guideCtx.restore();
+    }
 
     guideCtx.beginPath();
-    guideCtx.arc(cx, cy, Math.max(2, step * 0.2), 0, Math.PI * 2);
-    guideCtx.fillStyle = "rgba(255, 255, 255, 0.95)";
+    guideCtx.arc(cx, cy, Math.max(2, step * (active ? 0.3 : 0.2)), 0, Math.PI * 2);
+    guideCtx.fillStyle = active ? "#7ce0ff" : label.movedFrom ? "#7ce0ff" : "rgba(255, 255, 255, 0.95)";
     guideCtx.fill();
     guideCtx.lineWidth = 1;
     guideCtx.strokeStyle = "rgba(15, 15, 15, 0.9)";
@@ -4063,10 +4097,28 @@ function renderCityLabels() {
     guideCtx.lineJoin = "round";
     guideCtx.strokeStyle = "rgba(8, 8, 8, 0.85)";
     guideCtx.strokeText(label.name, tx, ty);
-    guideCtx.fillStyle = "#ffffff";
+    guideCtx.fillStyle = active || label.movedFrom ? "#7ce0ff" : "#ffffff";
     guideCtx.fillText(label.name, tx, ty);
-  }
+  });
   guideCtx.restore();
+}
+
+// クリック位置に最も近いタグを返す(ドラッグ掴み判定)。半径はズームに応じて調整する。
+function findCityLabelAt(point) {
+  if (!isTierLayer() || !state.showCityLabels || !state.cityLabels.length) return -1;
+  const grabCells = Math.max(1, Math.round(8 / state.zoom));
+  let best = -1;
+  let bestDist = Infinity;
+  state.cityLabels.forEach((label, i) => {
+    const dx = label.x - point.x;
+    const dz = label.z - point.y;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= grabCells && dist < bestDist) {
+      best = i;
+      bestDist = dist;
+    }
+  });
+  return best;
 }
 
 // RFC4180寄りの簡易CSVパーサ(引用符内のカンマ・改行・""エスケープに対応)。
@@ -4140,8 +4192,13 @@ function importCityLabelsCsv(text) {
       tier: idx.tier >= 0 ? (r[idx.tier] ?? "").trim() : "",
       category: idx.category >= 0 ? (r[idx.category] ?? "").trim() : "",
       manual: false,
+      // 書き出し時に元CSVの列(Latitude/Longitude/Zone/SourceCities等)を欠落させないため丸ごと保持する
+      source: r.slice(),
     });
   }
+  // ヘッダーを覚えておき、エクスポートで同じ列構成のCSVを復元できるようにする
+  state.cityLabelCsvHeader = header.slice();
+  state.cityLabelCsvIdx = idx;
   state.cityLabels = labels;
   state.showCityLabels = true;
   if (els.cityLabelToggle) els.cityLabelToggle.checked = true;
@@ -4150,8 +4207,50 @@ function importCityLabelsCsv(text) {
   renderGuide();
 }
 
+// CSV1セルのエスケープ(カンマ・引用符・改行を含む場合のみ引用符で括る)。
+function csvCell(value) {
+  const s = String(value ?? "");
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
+
+// 現在のタグを座標CSVとして書き出す。読み込んだCSVがあればその列構成を保ち、
+// MapX/MapZ だけをドラッグ後の値へ差し替える(Latitude/Longitude 等は元の値のまま残す)。
+function exportCityLabelsCsv() {
+  if (!state.cityLabels.length) {
+    setMessage("書き出すタグがありません。");
+    return;
+  }
+  const header = state.cityLabelCsvHeader ?? ["Country", "CityOrMetro", "Tier", "Category", "MapX", "MapZ"];
+  const idx = state.cityLabelCsvHeader
+    ? state.cityLabelCsvIdx
+    : { country: 0, name: 1, tier: 2, category: 3, x: 4, z: 5 };
+  const lines = [header.map(csvCell).join(",")];
+  for (const label of state.cityLabels) {
+    const row = label.source ? label.source.slice() : new Array(header.length).fill("");
+    while (row.length < header.length) row.push("");
+    if (idx.name >= 0) row[idx.name] = label.name;
+    if (idx.country >= 0 && !label.source) row[idx.country] = label.country ?? "";
+    if (idx.tier >= 0 && !label.source) row[idx.tier] = label.tier ?? "";
+    if (idx.category >= 0 && !label.source) row[idx.category] = label.category ?? "";
+    row[idx.x] = String(label.x);
+    row[idx.z] = String(label.z);
+    lines.push(row.map(csvCell).join(","));
+  }
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+  downloadUrl(URL.createObjectURL(blob), "parcel_tier_layer3_coordinates.csv", true);
+  const moved = state.cityLabels.filter((l) => l.movedFrom).length;
+  setMessage(
+    moved
+      ? `${state.cityLabels.length}件をCSVへ書き出しました(うち移動 ${moved}件)。`
+      : `${state.cityLabels.length}件をCSVへ書き出しました。`,
+  );
+}
+
 function clearCityLabels() {
   state.cityLabels = [];
+  state.cityLabelCsvHeader = null;
+  state.cityLabelCsvIdx = null;
+  state.draggingLabel = null;
   state.showCityLabels = false;
   state.pickingLabelPoint = false;
   if (els.cityLabelToggle) els.cityLabelToggle.checked = false;
@@ -4174,8 +4273,14 @@ function updateCityLabelSummary(extraNote) {
     return;
   }
   const manual = state.cityLabels.filter((l) => l.manual).length;
-  const base = manual ? `${total}件を表示中(手入力 ${manual}件を含む)。` : `${total}件を表示中。`;
-  els.cityLabelCount.textContent = extraNote ? `${base} ${extraNote}` : `${base} 表示専用でエクスポートには含まれません。`;
+  const moved = state.cityLabels.filter((l) => l.movedFrom).length;
+  const notes = [];
+  if (manual) notes.push(`手入力 ${manual}件`);
+  if (moved) notes.push(`移動 ${moved}件`);
+  const base = notes.length ? `${total}件を表示中(${notes.join(" / ")})。` : `${total}件を表示中。`;
+  els.cityLabelCount.textContent = extraNote
+    ? `${base} ${extraNote}`
+    : `${base} タグはドラッグで動かせます。「CSVへ書き出し」で座標を保存。`;
 }
 
 // 読み込み済み/手入力済みの都市ラベルを一覧表示する。チップをクリックすると1件削除。
@@ -4194,7 +4299,10 @@ function renderCityLabelList() {
     btn.className = "city-label-chip";
     btn.dataset.index = String(i);
     btn.title = "クリックでこの1件を削除";
-    btn.textContent = `${label.manual ? "✎ " : ""}${label.name} (${label.x}, ${label.z})`;
+    if (label.movedFrom) btn.classList.add("moved");
+    const marks = `${label.manual ? "✎ " : ""}${label.movedFrom ? "➜ " : ""}`;
+    const from = label.movedFrom ? ` ← (${label.movedFrom.x}, ${label.movedFrom.z})` : "";
+    btn.textContent = `${marks}${label.name} (${label.x}, ${label.z})${from}`;
     frag.appendChild(btn);
   });
   els.cityLabelList.appendChild(frag);
@@ -5379,6 +5487,76 @@ function bindEvents() {
     },
     true,
   );
+  if (els.exportCityLabelsBtn) els.exportCityLabelsBtn.addEventListener("click", exportCityLabelsCsv);
+  // タグのドラッグ移動。タグを掴んだときだけ塗りへ渡さず、掴めなければ通常操作を素通しする。
+  canvas.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (state.pickingLabelPoint) return; // 座標取得モードが優先
+      if (!isTierLayer() || !state.showCityLabels || !state.cityLabels.length) return;
+      if (event.button !== 0 || event.altKey) return;
+      const index = findCityLabelAt(canvasPoint(event));
+      if (index < 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // 状態を先に立てる。setPointerCapture は未知のpointerIdで例外を投げうるので後段かつ try で包む
+      state.draggingLabel = { index, moved: false, pointerId: event.pointerId };
+      try {
+        canvas.setPointerCapture?.(event.pointerId);
+      } catch {
+        /* ポインタキャプチャが取れなくてもドラッグ自体は成立する */
+      }
+      syncCanvasCursor();
+      renderGuide();
+    },
+    true,
+  );
+  canvas.addEventListener(
+    "pointermove",
+    (event) => {
+      const drag = state.draggingLabel;
+      if (!drag) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const point = canvasPoint(event);
+      const label = state.cityLabels[drag.index];
+      if (!label) return;
+      const x = Math.max(0, Math.min(state.width - 1, point.x));
+      const z = Math.max(0, Math.min(state.height - 1, point.y));
+      if (label.x === x && label.z === z) return;
+      if (!label.movedFrom) label.movedFrom = { x: label.x, z: label.z };
+      label.x = x;
+      label.z = z;
+      drag.moved = true;
+      els.cursorInfo.textContent = `x:${x} y:${z}`;
+      renderGuide();
+    },
+    true,
+  );
+  const endLabelDrag = (event) => {
+    const drag = state.draggingLabel;
+    if (!drag) return;
+    event.stopImmediatePropagation();
+    state.draggingLabel = null;
+    try {
+      canvas.releasePointerCapture?.(drag.pointerId);
+    } catch {
+      /* キャプチャを取れていない場合は解放も不要 */
+    }
+    const label = state.cityLabels[drag.index];
+    if (drag.moved && label) {
+      // 元位置へ戻したら移動マークを消す
+      if (label.movedFrom && label.movedFrom.x === label.x && label.movedFrom.z === label.z) {
+        delete label.movedFrom;
+      }
+      renderCityLabelList();
+      updateCityLabelSummary();
+      setMessage(`「${label.name}」を (${label.x}, ${label.z}) へ移動しました。`);
+    }
+    renderGuide();
+  };
+  canvas.addEventListener("pointerup", endLabelDrag, true);
+  canvas.addEventListener("pointercancel", endLabelDrag, true);
   if (els.importStoryInput) {
     els.importStoryInput.addEventListener("change", async (event) => {
       const file = event.target.files[0];
@@ -5709,6 +5887,7 @@ function bindEvents() {
   });
 
   canvas.addEventListener("pointermove", (event) => {
+    if (state.draggingLabel) return; // タグのドラッグ中は塗り/選択の追従を止める
     const point = canvasPoint(event);
     state.lastCanvasPoint = point;
     state.lastCanvasPointFloat = canvasPointFloat(event);
