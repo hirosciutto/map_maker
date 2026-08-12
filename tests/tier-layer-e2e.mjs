@@ -200,6 +200,25 @@ try {
   assert.equal(blmap.tier?.scheme, "parcel-tier-v1");
   assert.equal(blmap.tier.rows[4].slice(4 * 3, 4 * 3 + 3), "C09");
 
+  // 8. .blmap 再読み込み: 新規タブを作らず、現在タブのメモリだけ上書きする
+  const tabCountBeforeReload = await page.locator(".document-tab").count();
+  await page.evaluate(() => window.__mapMakerTest.setZoom(7));
+  await page.locator("#layerTierBtn").click();
+  const reloaded = structuredClone(blmap);
+  reloaded.biome.rows[4] =
+    reloaded.biome.rows[4].slice(0, 4 * 3) + "FOR" + reloaded.biome.rows[4].slice(4 * 3 + 3);
+  reloaded.tier.rows[4] =
+    reloaded.tier.rows[4].slice(0, 4 * 3) + "C12" + reloaded.tier.rows[4].slice(4 * 3 + 3);
+  await page.evaluate(
+    (text) => window.__mapMakerTest.reloadMapSetJson(text, "reloaded.blmap"),
+    JSON.stringify(reloaded),
+  );
+  assert.equal(await page.locator(".document-tab").count(), tabCountBeforeReload, "再読み込みで新規タブが増えた");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getLayer()), "tier", "再読み込みで作業中レイヤーが変わった");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getZoom()), 7, "再読み込みでズームが変わった");
+  assert.equal(await page.evaluate(() => window.__mapMakerTest.getCell(4, 4)), "FOR", "再読み込みでレイヤー1が更新されない");
+  assert.equal(await tierAt(page, 4, 4), "C12", "再読み込みでレイヤー3が更新されない");
+
   assert.equal(errors.length, 0, errors.join("; "));
   console.log("tier-layer-e2e: all tests passed");
 } finally {

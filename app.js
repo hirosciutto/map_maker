@@ -579,6 +579,7 @@ const els = {
   exportMapSetBtn: document.getElementById("exportMapSetBtn"),
   exportMapSetAsBtn: document.getElementById("exportMapSetAsBtn"),
   importMapSetBtn: document.getElementById("importMapSetBtn"),
+  reloadMapSetBtn: document.getElementById("reloadMapSetBtn"),
   importMapSetInput: document.getElementById("importMapSetInput"),
   blmapPathInfo: document.getElementById("blmapPathInfo"),
   coveragePanel: document.getElementById("coveragePanel"),
@@ -5028,6 +5029,12 @@ function syncBlmapPathUi() {
   if (els.exportMapSetBtn) {
     els.exportMapSetBtn.textContent = blmapFileHandle ? "上書き保存" : ".blmap で保存";
   }
+  if (els.reloadMapSetBtn) {
+    els.reloadMapSetBtn.disabled = !blmapFileHandle || !supportsBlmapFilePicker();
+    els.reloadMapSetBtn.title = blmapFileHandle
+      ? "現在のタブを同じ .blmap ファイルの内容で上書き"
+      : "先に File System Access API 対応ブラウザで .blmap を読み込んでください";
+  }
 }
 
 async function rememberBlmapHandle(handle) {
@@ -5111,7 +5118,7 @@ async function saveMapSetToHandle(handle, { asNew = false } = {}) {
   );
 }
 
-// レイヤー1+2 を .blmap に保存。記憶済みハンドルがあれば上書き。
+// レイヤー1〜4 を .blmap に保存。記憶済みハンドルがあれば上書き。
 async function exportMapSet() {
   const payload = buildMapSetPayload();
   try {
@@ -5173,78 +5180,150 @@ async function exportMapSetAs() {
   setMessage(`プロジェクトをダウンロードしました（${name}）`);
 }
 
-// .blmap を読み込み、レイヤー1〜4を同時に復元(3・4は任意キーで後方互換)。成功時 true。
-function importMapSet(text, title = "プロジェクト") {
+function parseMapSet(text) {
   let data;
   try {
     data = JSON.parse(text);
   } catch {
     setMessage(".blmap の解析に失敗しました。");
-    return false;
+    return null;
   }
   const brows = data.biome?.rows;
-  const zrows = data.zone?.rows;
-  const trows = data.tier?.rows; // レイヤー3は任意(旧 .blmap は持たない)
-  const srows = data.story?.rows; // レイヤー4も任意(旧 .blmap は持たない)
   if (!Array.isArray(brows) || brows.length === 0) {
     setMessage(".blmap にバイオームデータがありません。");
-    return false;
+    return null;
   }
   const geometry = detectMapGeometry(brows);
   const normalized = geometry ? normalizeRows(brows, { geometry }) : null;
   if (!geometry || !normalized) {
     setMessage(".blmap のバイオーム形式を認識できません。");
-    return false;
+    return null;
   }
-  const documentState = createBlankDocumentState(geometry.width, geometry.height);
-  documentState.grid = rowsToGrid(normalized);
-  openDocumentTab(title, documentState, { fileName: title });
-  sanitizeStateGrid();
-  // zone をレイヤー2へ(寸法一致・3文字。不一致セルは未塗り)
-  state.zoneGrid = [];
-  ensureZoneGrid();
+  return { data, geometry, normalized };
+}
+
+function applyMapSetLayers(documentState, data) {
+  const zrows = data.zone?.rows;
+  const trows = data.tier?.rows; // レイヤー3は任意(旧 .blmap は持たない)
+  const srows = data.story?.rows; // レイヤー4も任意(旧 .blmap は持たない)
+
+  documentState.zoneGrid = createGrid(documentState.width, documentState.height, ZONE_UNPAINTED);
   if (Array.isArray(zrows)) {
-    for (let y = 0; y < state.height; y++) {
+    for (let y = 0; y < documentState.height; y++) {
       const row = zrows[y];
       if (typeof row !== "string") continue;
-      for (let x = 0; x < state.width; x++) {
+      for (let x = 0; x < documentState.width; x++) {
         const code = row.slice(x * 3, x * 3 + 3);
-        if (zoneByCode.has(code)) state.zoneGrid[y][x] = code;
+        if (zoneByCode.has(code)) documentState.zoneGrid[y][x] = code;
       }
     }
   }
-  // tier をレイヤー3へ(無ければ全面未塗りのまま = 旧 .blmap との後方互換)
-  state.tierGrid = [];
-  ensureTierGrid();
+
+  documentState.tierGrid = createGrid(documentState.width, documentState.height, TIER_UNPAINTED);
   if (Array.isArray(trows)) {
-    for (let y = 0; y < state.height; y++) {
+    for (let y = 0; y < documentState.height; y++) {
       const row = trows[y];
       if (typeof row !== "string") continue;
-      for (let x = 0; x < state.width; x++) {
+      for (let x = 0; x < documentState.width; x++) {
         const code = row.slice(x * 3, x * 3 + 3);
-        if (tierByCode.has(code)) state.tierGrid[y][x] = code;
+        if (tierByCode.has(code)) documentState.tierGrid[y][x] = code;
       }
     }
   }
-  // story をレイヤー4へ(無ければ全面未塗りのまま = 旧 .blmap との後方互換)
-  state.storyGrid = [];
-  ensureStoryGrid();
+
+  documentState.storyGrid = createGrid(documentState.width, documentState.height, STORY_UNPAINTED);
   if (Array.isArray(srows)) {
-    for (let y = 0; y < state.height; y++) {
+    for (let y = 0; y < documentState.height; y++) {
       const row = srows[y];
       if (typeof row !== "string") continue;
-      for (let x = 0; x < state.width; x++) {
+      for (let x = 0; x < documentState.width; x++) {
         const code = row.slice(x * 3, x * 3 + 3);
-        if (storyByCode.has(code)) state.storyGrid[y][x] = code;
+        if (storyByCode.has(code)) documentState.storyGrid[y][x] = code;
       }
     }
-    growStoryChaptersToFit(state.storyGrid);
   }
+}
+
+function buildMapSetDocumentState(parsed) {
+  const { data, geometry, normalized } = parsed;
+  const documentState = createBlankDocumentState(geometry.width, geometry.height);
+  documentState.grid = rowsToGrid(normalized);
+  applyMapSetLayers(documentState, data);
+  return documentState;
+}
+
+// .blmap を読み込み、レイヤー1〜4を同時に復元(3・4は任意キーで後方互換)。成功時 true。
+function importMapSet(text, title = "プロジェクト") {
+  const parsed = parseMapSet(text);
+  if (!parsed) return false;
+  const documentState = buildMapSetDocumentState(parsed);
+  openDocumentTab(title, documentState, { fileName: title });
+  sanitizeStateGrid();
+  growStoryChaptersToFit(state.storyGrid);
   clearSelection();
   invalidateCoverageIfShown();
   resizeCanvases();
   render();
   setMessage(`プロジェクトを読み込みました(${state.width}×${state.height})。`);
+  return true;
+}
+
+function reloadCurrentMapSet(text, title = "プロジェクト") {
+  const parsed = parseMapSet(text);
+  if (!parsed) return false;
+  const nextState = buildMapSetDocumentState(parsed);
+  const preservedActiveLayer = state.activeLayer;
+  const preservedZoom = state.zoom;
+  const preservedShowGrid = state.showGrid;
+  state.width = nextState.width;
+  state.height = nextState.height;
+  state.grid = nextState.grid;
+  state.zoneGrid = nextState.zoneGrid;
+  state.tierGrid = nextState.tierGrid;
+  state.storyGrid = nextState.storyGrid;
+  state.aspectRatio = nextState.aspectRatio;
+  state.activeLayer = preservedActiveLayer;
+  state.zoom = preservedZoom;
+  state.showGrid = preservedShowGrid;
+  state.coverage = { dead: [], unpainted: [], showDead: false, checked: 0, byPair: {} };
+  state.undoStack = [];
+  state.redoStack = [];
+  state.selection = null;
+  state.selectInteraction = null;
+  state.pendingSelectionEdit = null;
+  state.cropInteraction = null;
+  state.pendingCrop = null;
+  state.coordMarker = null;
+  state.draggingLabel = null;
+  state.pickingLabelPoint = false;
+  growStoryChaptersToFit(state.storyGrid);
+  sanitizeStateGrid();
+  ensureZoneGrid();
+  ensureTierGrid();
+  ensureStoryGrid();
+  clearSelection();
+  invalidateCoverageIfShown();
+  normalizeToolForActiveLayer();
+  updateLayerUi();
+  buildPalette();
+  renderReplaceRules();
+  syncPaletteState();
+  syncToolUi();
+  syncBrushSizeUi();
+  syncAspectLockButton();
+  syncSelectionConfirmUi();
+  syncCoverageUi();
+  resizeCanvases();
+  render();
+  const documentRecord = getActiveDocument();
+  if (documentRecord) {
+    documentRecord.title = title || documentRecord.title;
+    documentRecord.fileName = title || documentRecord.fileName;
+    saveActiveDocumentState();
+    renderDocumentTabs();
+  }
+  scheduleAutosave();
+  setMessage(`現在のタブを再読み込みしました(${state.width}×${state.height})。`);
   return true;
 }
 
@@ -5276,6 +5355,25 @@ async function openMapSet() {
     console.warn("blmap open picker failed, falling back to input", error);
   }
   els.importMapSetInput?.click();
+}
+
+async function reloadMapSet() {
+  const handle = blmapFileHandle || getActiveDocument()?.fileHandle || null;
+  if (!handle || !supportsBlmapFilePicker()) {
+    setMessage("再読み込みできる .blmap ファイルがありません。先に .blmap を読み込んでください。");
+    syncBlmapPathUi();
+    return;
+  }
+  if (!(await ensureFileHandlePermission(handle, "read"))) {
+    setMessage("ファイルへのアクセスが許可されませんでした");
+    return;
+  }
+  const file = await handle.getFile();
+  const ok = reloadCurrentMapSet(
+    await file.text(),
+    file.name || getActiveDocument()?.fileName || "プロジェクト.blmap",
+  );
+  if (ok) await rememberBlmapHandle(handle);
 }
 
 function downloadUrl(url, filename, revoke = false) {
@@ -5582,6 +5680,11 @@ function bindEvents() {
   if (els.importMapSetBtn) {
     els.importMapSetBtn.addEventListener("click", () => {
       openMapSet().catch((error) => setMessage(error.message || ".blmap の読込に失敗しました"));
+    });
+  }
+  if (els.reloadMapSetBtn) {
+    els.reloadMapSetBtn.addEventListener("click", () => {
+      reloadMapSet().catch((error) => setMessage(error.message || ".blmap の再読み込みに失敗しました"));
     });
   }
   if (els.importMapSetInput) {
@@ -6083,6 +6186,7 @@ async function init() {
       getStoryChapterCount: () => STORY_CHAPTERS.length,
       mapSetJson: () => JSON.stringify(buildMapSetPayload()),
       loadMapSetJson: (text) => importMapSet(text, "test.blmap"),
+      reloadMapSetJson: (text, title = "test.blmap") => reloadCurrentMapSet(text, title),
       storyRegionsJson: () => JSON.stringify(buildStoryRegionsPayload()),
       loadStoryRegionsJson: (text) => importStoryJson(text),
       getLayer: () => state.activeLayer,

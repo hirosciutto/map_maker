@@ -334,15 +334,16 @@
           <p class="hint">STORYリージョンにするセルを章ごとに塗る。region_control.json の STORY エントリ相当を出力(CITY/ANARCHY は含まない)。未塗り=STORYではない。全面を塗る必要はない。</p>
         </div>
         <div class="field">
-          <label>プロジェクト保存(レイヤー1+2セット)</label>
+          <label>プロジェクト保存(レイヤー1〜4セット)</label>
           <p class="size-current">現在 <strong id="blmapPathInfo">未設定</strong></p>
           <div class="row">
             <button id="exportMapSetBtn" type="button">.blmap で保存</button>
             <button id="exportMapSetAsBtn" type="button">別名で保存</button>
             <button id="importMapSetBtn" type="button">.blmap を読込</button>
+            <button id="reloadMapSetBtn" type="button">再読み込み</button>
             <input id="importMapSetInput" type="file" accept=".blmap,application/json" hidden>
           </div>
-          <p class="hint">バイオーム(レイヤー1)と地理圏(レイヤー2)を1ファイルに。読込/保存したパスを覚え、次回は同じファイルへ上書きします（Chrome / Edge など）。</p>
+          <p class="hint">バイオーム(レイヤー1)・地理圏(レイヤー2)・区画ティア(レイヤー3)・ストーリー(レイヤー4)を1ファイルに。読込/保存したパスを覚え、次回は同じファイルへ上書きします（Chrome / Edge など）。再読み込みは現在のタブを同じファイルの内容で上書きします。</p>
         </div>
         <div class="field">
           <label>マップのクリア</label>
